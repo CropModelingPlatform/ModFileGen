@@ -172,11 +172,20 @@ so `WNDHT`, `REFHT`, `TAV` and `AMP` are overridable per point there. APSIM's
 weather writer still is not. The crop-season level is wired for STICS v11 `fictec1` and, in
 DSSAT, for all five `SIMULATION CONTROLS` sub-blocks, listed in
 `OVERRIDABLE_TABLES` in `dssatxconverter.py` -- which is what makes
-`HARVS = M`, harvest at maturity, reachable per season. Every other DSSAT
-writer still takes `DT[DT["Champ"] == name]["dv"].values[0]` straight from
-the dictionary, so an override it does not know about is inert; the planting
-details are the next ones an import needs. The operation level has nothing,
-because the table is not built yet.
+`HARVS = M`, harvest at maturity, reachable per season, and for
+`dssat_x_planting_detail`, which carries `ROWSPC`/`PLRS`, `SDEPHT`/`PLDP`
+and `PLTPOP`/`PPOE`. Every other DSSAT writer still takes
+`DT[DT["Champ"] == name]["dv"].values[0]` straight from the dictionary, so
+an override it does not know about is inert. The operation level has
+nothing, because the table is not built yet.
+
+**`crop_season_overrides` returns only the parameters a row actually
+names**, decided by `has_management_override`, not the dictionary defaults
+merged with them. The merged form is what `resolve_management` gives, and a
+writer that tests `if "pltpop" in overrides` against it always takes the
+override branch -- which is how `PPOE` came out at the dictionary's 6.7
+instead of the sown 7.0. A writer asking "did anyone override this?" wants
+the filtered mapping.
 
 Adding a level to a writer is a `TargetTable` in the overridable set plus a
 `prefetch`, `prefetch_management` or `prefetch_point` call **in the parent

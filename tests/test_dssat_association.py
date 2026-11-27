@@ -210,18 +210,18 @@ def test_an_override_reaches_the_crop_season_that_asked_for_it(connection):
         "dssat", dssatxconverter.OVERRIDABLE_TABLES, ["ROT_MAIZE_PEANUT_3Y"]
     )
 
-    # One entry per overridable SIMULATION CONTROLS sub-block, so each
-    # writer asks for its own table and an override of one cannot reach
-    # another.
+    # Only the seasons an override names are listed: the mapping holds the
+    # overrides, not the dictionary defaults merged in, so a caller keeps
+    # its own fallback.
     seasons = [
-        dssatxconverter.simulation_overrides(
+        dssatxconverter.crop_season_overrides(
             resolver, "ROT_MAIZE_PEANUT_3Y", season, 1
-        )["dssat_x_simulation_method"]["mepho"]
+        )["dssat_x_simulation_method"].get("mepho")
         for season in (1, 2, 3)
     ]
     dictionary.close()
 
-    assert seasons == ["R", "L", "R"]
+    assert seasons == [None, "L", None]
 
 
 def test_without_a_resolver_the_defaults_stand(connection):

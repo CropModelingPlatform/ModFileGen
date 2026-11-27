@@ -219,14 +219,19 @@ seed), `PLDS` (row or broadcast), `PLRS` **80 cm row spacing** — the
 (row direction), `PLDP` (5 cm sowing depth), `PPOE` (the population that
 actually emerged, 5 against 7 sown).
 
-`PLRS` and `PLDP` are the two that change results, and both are now
+`PLRS`, `PLDP` and `PPOE` are the three that change results, and all are
 overridable through `CropManagementParameterOverrides` with
 `TargetTable = dssat_x_planting_detail`. **An override names the
 ModelsDictionary `Champ`, not the DSSAT column**: the row spacing is
-`ROWSPC` and the sowing depth `SDEPHT`, which the file writes as `PLRS` and
-`PLDP`. `PPOE` is not overridable, because the writer takes it from `sdens`
-like `PPOP`; an experiment where the emerged population differs from the
-sown one -- 5 against 7 here -- needs a column, not an override.
+`ROWSPC`, the sowing depth `SDEPHT` and the emerged population `PLTPOP`,
+which the file writes as `PLRS`, `PLDP` and `PPOE`.
+
+`PPOP` stays data: it is the population at seeding, which is what
+`CropManagement.sdens` declares. `PPOE` is the population at emergence, a
+separate dictionary `Champ`, so an experiment whose stand differs from its
+sowing -- 5 against 7 in `BRPI0202` -- is now an override row rather than a
+new column. With no such row `PPOE` falls back to `sdens`, which is how
+every fixture simulation still writes `7.0 7.0`.
 
 ## `*IRRIGATION` — partial, and a conversion
 

@@ -96,7 +96,7 @@ def test_an_override_of_one_table_does_not_reach_another(connections):
     resolved = dssatxconverter.simulation_overrides(resolver, MANAGEMENT, 1, 1)
 
     assert resolved["dssat_x_simulation_method"]["lnsim"] == "7"
-    assert resolved["dssat_x_simulation_management"]["lnsim"] != "7"
+    assert "lnsim" not in resolved["dssat_x_simulation_management"]
 
 
 # --- harvest at maturity --------------------------------------------------
@@ -319,3 +319,59 @@ def test_the_champ_spelling_is_accepted_in_any_case(connections):
             resolver, MANAGEMENT, 1, 1
         )["dssat_x_planting_detail"]
         assert planting_line(master, dictionary, overrides).split()[7] == "80.0"
+
+
+# --- the emerged population, which is not the sown one -------------------
+
+
+def test_the_emerged_population_defaults_to_the_sown_density(connections):
+    """No measurement of emergence exists in the schema, and the
+    dictionary's PLTPOP default of 6.7 ignores the sowing density
+    altogether, so sdens is the better estimate and every existing run
+    keeps its numbers."""
+    master, dictionary = connections
+    sown, = master.execute(
+        "SELECT sdens FROM CropManagement WHERE idMangt = ? LIMIT 1",
+        (MANAGEMENT,),
+    ).fetchone()
+
+    fields = planting_line(master, dictionary, None).split()
+
+    assert float(fields[3]) == float(sown)   # PPOP, at seeding
+    assert float(fields[4]) == float(sown)   # PPOE, at emergence
+
+
+def test_an_override_of_pltpop_sets_the_emerged_population(connections):
+    """BRPI0202 sows 7 per square metre and gets 5 up. The ModelsDictionary
+    distinguishes PLANTS at seeding from PLTPOP at emergence; this writer
+    used to put sdens in both."""
+    master, dictionary = connections
+    resolver = resolver_with(master, dictionary, {
+        ("dssat_x_planting_detail", "PLTPOP", 1): "5",
+    })
+    overrides = dssatxconverter.crop_season_overrides(
+        resolver, MANAGEMENT, 1, 1
+    )["dssat_x_planting_detail"]
+
+    fields = planting_line(master, dictionary, overrides).split()
+
+    assert float(fields[4]) == 5.0           # PPOE follows the override
+    assert float(fields[3]) != 5.0           # PPOP still the sown density
+
+
+def test_the_sown_density_is_not_overridable_through_pltpop(connections):
+    """The two are separate fields, and confusing them is the defect this
+    fixes. PPOP stays data."""
+    master, dictionary = connections
+    sown, = master.execute(
+        "SELECT sdens FROM CropManagement WHERE idMangt = ? LIMIT 1",
+        (MANAGEMENT,),
+    ).fetchone()
+    resolver = resolver_with(master, dictionary, {
+        ("dssat_x_planting_detail", "PLTPOP", 1): "5",
+    })
+    overrides = dssatxconverter.crop_season_overrides(
+        resolver, MANAGEMENT, 1, 1
+    )["dssat_x_planting_detail"]
+
+    assert float(planting_line(master, dictionary, overrides).split()[3]) == float(sown)

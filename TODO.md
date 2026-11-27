@@ -106,9 +106,15 @@ and linked to an issue or pull request when one exists.
   mapping document had it plural and the resolver raised a `KeyError` on
   the first run, which is how it was caught.
 
-  `PPOE` is not reachable: the writer takes it from `sdens` like `PPOP`, so
-  an experiment whose emerged population differs from the sown one -- 5
-  against 7 in `BRPI0202` -- needs a column rather than an override.
+- [x] `PPOE` is the dictionary `Champ` `PLTPOP`, the population at
+  emergence, and is overridable per crop-season; `PPOP` stays data, read
+  from `CropManagement.sdens`, which is the population at seeding. Without
+  an override `PPOE` falls back to `sdens`, so `BRPI0202`'s 7 sown and 5 up
+  is an override row and not a new column. Catching this showed that
+  `crop_season_overrides` was returning the dictionary defaults merged with
+  the overrides, so every parameter looked overridden; it now keeps only
+  the parameters a row actually names, which `has_management_override`
+  decides.
 - [x] An override naming the model file's column instead of the dictionary
   `Champ` is refused with a message that says so and lists the Champ names
   of that table. It already failed -- `KeyError: 'plrs'` -- which told

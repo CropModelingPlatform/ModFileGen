@@ -650,8 +650,23 @@ def writeBlockPlantingDetail(
         fileContent += v_fmt_plant["PDATE"].format(str(dataTable["StartYear"].values[0])[2:4] + str(dataTable["sowingdate"].values[0]).rjust(3, "0"))
     Dv = dictionary_or_override(DT, overrides, "IEMRG")
     fileContent += v_fmt_plant["EDATE"].format(Dv)
+    # PPOP is the population at seeding, which is what sdens declares.
     fileContent += v_fmt_plant["PPOP"].format(dataTable["sdens"].values[0])
-    fileContent += v_fmt_plant["PPOE"].format(dataTable["sdens"].values[0])
+    # PPOE is the population at emergence, a different measurement: the
+    # ModelsDictionary distinguishes them, PLANTS at seeding and PLTPOP at
+    # emergence, and this writer used to put sdens in both. An override of
+    # PLTPOP now carries it -- BRPI0202 sows 7 and gets 5 up, a stand 29%
+    # smaller, which a round trip cannot paper over.
+    #
+    # Without an override it stays sdens rather than falling back on the
+    # dictionary's 6.7: that constant ignores the sowing density altogether,
+    # so a soil sown at 10 would still emerge at 6.7. sdens is the better
+    # estimate of a stand nobody measured, and keeps every existing run
+    # unchanged.
+    emerged = dataTable["sdens"].values[0]
+    if overrides and "pltpop" in overrides:
+        emerged = overrides["pltpop"]
+    fileContent += v_fmt_plant["PPOE"].format(float(emerged))
     Dv = dictionary_or_override(DT, overrides, "PLME")
     fileContent += v_fmt_plant["PLME"].format(Dv)
     rw = DT[DT["Champ"] == "PLDS"]  
@@ -1284,9 +1299,11 @@ def crop_season_overrides(parameter_resolver, idMangt, season_order, plant_order
     """Per-crop-season overrides, by target table.
 
     Returns ``{table: {parameter: value}}`` for every table of
-    :data:`OVERRIDABLE_TABLES`, so each writer asks for its own. A table
-    that was not prefetched is absent, which leaves its writer on the
-    dictionary defaults -- the behaviour every caller had before.
+    :data:`OVERRIDABLE_TABLES`, holding **only the parameters a
+    CropManagementParameterOverrides row actually names** -- not the
+    dictionary defaults merged in, which would make every parameter look
+    overridden and take a caller's fallback away from it. A table that was
+    not prefetched is absent.
 
     Resolved against a resolver prefetched in the parent process: a loky
     worker re-imports the package and would see only the model defaults.
@@ -1296,11 +1313,22 @@ def crop_season_overrides(parameter_resolver, idMangt, season_order, plant_order
     resolved = {}
     for table in OVERRIDABLE_TABLES:
         try:
-            resolved[table] = parameter_resolver.resolve_management(
+            values = parameter_resolver.resolve_management(
                 "dssat", table, idMangt, season_order, plant_order,
             )
         except RuntimeError:
             continue
+        # Only the parameters actually overridden. resolve_management hands
+        # back the dictionary defaults merged in, so a mapping built from it
+        # whole would make every parameter look overridden -- which it did,
+        # and PPOE silently took the dictionary's 6.7 instead of the sown
+        # density. A caller's fallback must stay the caller's decision.
+        resolved[table] = {
+            name: value for name, value in values.items()
+            if parameter_resolver.has_management_override(
+                "dssat", table, name, idMangt, season_order, plant_order,
+            )
+        }
     return resolved
 
 
