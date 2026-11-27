@@ -25,7 +25,17 @@ and linked to an issue or pull request when one exists.
 
   `docs/dssat_import_mapping.md` maps `Maize/BRPI0202.MZX` section by
   section against `MasterInput`, with its soil `BRPI020001` and weather
-  `BRPI0201.WTH`. The structure fits: simulations, managements, operations,
+  `BRPI0201.WTH`. `docs/dssat_import_architecture.md` then fixes how the
+  code is organised: five pipeline stages with an immutable intermediate
+  representation as the contract, a section registry so two people add two
+  sections in two files, `Sourced[T]` provenance on every extracted value
+  plus a ledger and a four-state coverage report (a column in no state
+  fails the import), `DefaultOracle` asking `ParameterResolver` for the
+  delta rule rather than reimplementing it, a repository writing one
+  transaction per experiment, and deterministic ids so a re-import is
+  idempotent. It also lists the six streams the work splits into and the
+  four decisions still open -- `GeneralInformation`'s key, the comparison
+  tolerance, one database or many, and how many weather years to import. The structure fits: simulations, managements, operations,
   soil, weather, cultivars. What does not, and changes results, is a second
   layer of detail -- row spacing and sowing depth, fertiliser material and
   depth, irrigation method per application, initial residue mass and its

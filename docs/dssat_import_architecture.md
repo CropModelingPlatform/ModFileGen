@@ -1,0 +1,434 @@
+# `DssatImport`: functional and software architecture
+
+**Status.** Design, not code. Nothing in this document is implemented yet.
+It fixes the decisions that are expensive to change later, so that several
+people can write different parts at the same time without colliding, and so
+that the result can be maintained by someone who was not there.
+
+**Companion document.** `docs/dssat_import_mapping.md` says *where each
+field of a DSSAT experiment goes* in `MasterInput`, field by field. This one
+says *how the code that moves it is organised*. Read the mapping first; it
+is the domain, and this is the machinery.
+
+---
+
+## 1. What the import is for
+
+One sentence: **turn a real DSSAT experiment into `MasterInput` rows, so
+that the export can regenerate it and the two runs can be compared.**
+
+The comparison is the point, not the import. The round trip is the only
+test that would have caught every DSSAT defect found on this branch — the
+silent single-crop association, the irrigations written from template
+defaults, the harvest ignoring `DHarvest`, `PPOE` copied from the sown
+density. Each showed up as a difference between an original run and a
+regenerated one, and nothing else noticed.
+
+```
+  original experiment ──run──▶ outputs A
+         │                        │
+      import                      ├── compare
+         ▼                        │
+     MasterInput ──export──▶ ──run──▶ outputs B
+```
+
+**The success criterion is on outputs A and B, never on the input files.**
+A regenerated X file will not be byte-identical to the original and does
+not need to be: DSSAT's treatment vectors flatten into one `SimUnitList`
+row per treatment, section order differs, `-99` and a blank are the same
+value. Yield, biomass, dates and water balance are what must agree.
+
+### What is *not* in scope
+
+- No link to `dssat-csm-data` at run time. Experiments are read and
+  converted; the corpus is a source of test material, not a dependency.
+- No attempt to import what `MasterInput` cannot represent. Section 7 says
+  what that is and what happens instead.
+- No new columns in `MasterInput`. Everything the schema lacks goes to the
+  five override tables, which is the mapping document's whole argument and
+  is now fully wired in the export.
+
+---
+
+## 2. Functional architecture: five stages, five contracts
+
+The import is a pipeline. Each stage has one responsibility, one input type
+and one output type, and **no stage knows the stage two steps away**. That
+is what lets five people work in parallel: the types are the contract, and
+they can be written and tested before the stages exist.
+
+```
+  text files          Experiment (IR)        ChangeSet            MasterInput
+ ┌──────────┐  (1)   ┌──────────────┐  (3)  ┌──────────┐   (4)   ┌──────────┐
+ │ .MZX     │ ─────▶ │  sections,   │ ────▶ │ rows +   │ ──────▶ │  tables  │
+ │ .SOL     │ parse  │  rows,       │  map  │ overrides│  write  │          │
+ │ .WTH     │        │  provenance  │       │ + ledger │         │  + ledger│
+ └──────────┘        └──────────────┘       └──────────┘         └──────────┘
+                            │ (2)                                      │ (5)
+                            ▼                                          ▼
+                     applicability                              round trip and
+                     (refuse, by name)                            comparison
+```
+
+### (1) Parse — text to a model-shaped intermediate representation
+
+Input: the bytes of a `.MZX`/`.SQX`, a `.SOL` and a `.WTH`.
+Output: an `Experiment` value object, still in DSSAT's own vocabulary.
+
+This stage knows about fixed-width columns, `@` header rulers, `-99`,
+continuation sections and nothing else. It does **not** know `MasterInput`
+exists. It is the only stage allowed to touch a file.
+
+### (2) Judge applicability — refuse what cannot be represented
+
+Input: an `Experiment`. Output: the same `Experiment`, or `NotImportable`
+with a message naming the construction and the treatment.
+
+Separated from the mapping on purpose, and before it, so that a refusal is
+never a half-written database. The precedent is
+`Converter/DssatConverter/applicability.py`, which refuses an association
+to DSSAT: the same distinction between *outside the domain* and *broken*.
+
+### (3) Map — DSSAT vocabulary to `MasterInput` vocabulary
+
+Input: an `Experiment`. Output: a `ChangeSet` — the rows to write, the
+override rows to write, and the provenance ledger that explains every one
+of them.
+
+This is where the mapping document lives in code, and where the **delta
+rule** is applied: a value is written to an override table only when it
+differs from the resolved `ModelsDictionary` default. This stage reads the
+dictionary and nothing else; it does not write.
+
+### (4) Write — a `ChangeSet` into a database
+
+Input: a `ChangeSet` and a connection. Output: a committed transaction, or
+nothing at all.
+
+One transaction per experiment. An import either lands whole or does not
+land; there is no partial experiment, because a partial experiment would
+compare as a difference and the difference would be ours.
+
+### (5) Round trip — run, import, export, run, compare
+
+Input: an experiment directory and the engine. Output: a verdict per output
+variable, with the provenance of any value that differs.
+
+---
+
+## 3. Software architecture: modules and dependency direction
+
+```
+src/modfilegen/
+  Importer/
+    __init__.py
+    DssatImporter/
+      __init__.py
+      fixed_format.py     (1) rulers, field readers, the -99 convention
+      sections.py         (1) the section registry; one parser per section
+      xfile.py            (1) text -> Experiment (drives the registry)
+      solfile.py          (1) text -> SoilProfile
+      wthfile.py          (1) text -> WeatherSeries
+      experiment.py       ( ) the IR: Experiment, Treatment, SoilProfile...
+      applicability.py    (2) what cannot be represented, refused by name
+      identity.py         (3) deterministic ids
+      defaults.py         (3) the DefaultOracle: the delta rule
+      mapping.py          (3) Experiment -> ChangeSet
+    changeset.py          ( ) ChangeSet, Row, OverrideRow, Ledger
+    provenance.py         ( ) Sourced[T], the ledger and its report
+    repository.py         (4) write a ChangeSet, one transaction
+  roundtrip.py            (5) the driver and the comparison
+```
+
+The arrow of dependency points **one way only**:
+
+```
+  xfile/solfile/wthfile ──▶ experiment ◀── mapping ──▶ changeset ◀── repository
+                                              │
+                                              ▼
+                                           defaults  (reads ModelsDictionary)
+```
+
+- `experiment.py` and `changeset.py` import nothing of ours. They are the
+  contract, and they are where a reviewer looks first.
+- No parser imports `mapping`. No mapper imports a parser. `repository`
+  imports `changeset` and `sqlite3`, and knows nothing about DSSAT.
+- `roundtrip.py` imports the importer, `run_command` and the comparison. It
+  is the only module that knows all of them, and it contains no rules.
+
+**Why mirror `Converter/DssatConverter/`.** Symmetry is a maintenance
+property: `Importer/DssatImporter/` next to `Converter/DssatConverter/`
+tells a newcomer that STICS will one day have `SticsImporter/` beside
+`SticsV11Converter/`, and that the shared machinery lives one level up. The
+pipeline above is model-agnostic; only the three parse modules, the
+applicability rules and the mapping are DSSAT's.
+
+### The intermediate representation
+
+```python
+@dataclass(frozen=True)
+class Experiment:
+    code: str                       # BRPI0202
+    general: GeneralInformation     # people, address, site, notes, plot
+    treatments: tuple[Treatment, ...]
+    cultivars: Mapping[int, Cultivar]
+    fields: Mapping[int, FieldLevel]
+    initial_conditions: Mapping[int, InitialConditionLevel]
+    planting: Mapping[int, PlantingLevel]
+    irrigation: Mapping[int, IrrigationLevel]
+    fertilisers: Mapping[int, FertiliserLevel]
+    residues: Mapping[int, ResidueLevel]
+    tillage: Mapping[int, TillageLevel]
+    simulation_controls: Mapping[int, SimulationControlLevel]
+    soils: Mapping[str, SoilProfile]
+    weather: Mapping[str, WeatherSeries]
+```
+
+Three properties, each of which earns its keep:
+
+- **Frozen.** A stage cannot repair its input in place, so a surprising
+  value is traced to the parser that produced it and not to whoever touched
+  it last.
+- **Keyed by the file's own level numbers.** A `Treatment` holds `CU = 2`,
+  `FL = 1`, `IC = 2` exactly as the file does. The vector of pointers is
+  the structure DSSAT uses, and flattening it is the *mapping's* decision,
+  made once and visibly, not the parser's.
+- **DSSAT's vocabulary throughout.** `PPOE`, not `sdens`. The translation
+  happens in exactly one module, which is the module a maintainer opens
+  when a number comes out wrong.
+
+---
+
+## 4. The design patterns to adopt, and the problem each one solves
+
+Patterns are named here because they are decisions, not decoration. Each
+line below answers a difficulty this import actually has.
+
+| pattern | where | the problem it solves |
+|---|---|---|
+| **Pipeline** with immutable stages | the five stages | a bug is localised to one stage by the type of what entered and left it |
+| **Registry + Strategy** | `sections.py` | one parser per `*SECTION`, registered by header. Two people add two sections in two files and never touch the same line. Adding a section is a decorator, not an `if`. |
+| **Value object with provenance** (`Sourced[T]`) | everything the parser returns | every value carries where it came from. Section 5. |
+| **Specification** | `applicability.py` | each rule is a named predicate with its own message and its own test, composable into "can this be imported?", with no growing `if/elif` |
+| **Interpreter of a ruler** | `fixed_format.py` | the `@` line *is* the column layout. Read it rather than hard-coding offsets: hard-coded offsets are how a file with a shifted column becomes a silently wrong number. |
+| **Oracle / Policy** | `defaults.py` | "is this a delta?" is one question asked in one place, with the two-column priority rule inside it. Section 6. |
+| **Repository + Unit of Work** | `repository.py` | the mapping produces rows and never writes; one transaction per experiment; the write path is testable against an in-memory database |
+| **Deterministic identity function** | `identity.py` | ids are a pure function of the experiment code and the file's own numbers, so re-importing is idempotent instead of duplicating |
+| **Template Method** | `roundtrip.py` | run → import → export → run → compare is fixed; what varies is the model and the comparison tolerance |
+| **Golden file / characterisation test** | every parser | the corpus is the specification. A parser's test is a real file and the IR it must produce. |
+
+Two patterns deliberately **not** adopted:
+
+- **No inheritance hierarchy of importers.** `Converter` shows where that
+  leads: a base class with `Import`, `export`, `format_item`,
+  `format_item_lg` and `format_item_date`, of which the subclasses use some
+  and ignore the rest. Composition and plain functions instead; the shared
+  machinery is a module, not a parent.
+- **No ORM, no schema abstraction layer.** `MasterInput` is a small SQLite
+  schema that the rest of the package reads with `pd.read_sql_query`. A
+  repository with explicit SQL is less code and far more readable than a
+  mapping layer, and it keeps the migrations as the single description of
+  the schema.
+
+---
+
+## 5. Traceable extraction
+
+This is the part that makes the round trip usable rather than merely
+automatic. When outputs A and B differ, the question is always *which
+number, from which line of which file, through which rule*. The answer has
+to be mechanical, because the alternative is reading a 150-line X file next
+to a 30-table database by eye.
+
+### Every extracted value carries its origin
+
+```python
+@dataclass(frozen=True)
+class Sourced(Generic[T]):
+    value: T            # 7.0
+    raw: str            # "    7"
+    file: str           # Maize/BRPI0202.MZX
+    line: int           # 79
+    section: str        # *PLANTING DETAILS
+    column: str         # PPOP
+    level: int | None   # the MP level this row belongs to
+```
+
+The parser produces `Sourced` values; the mapping consumes them and emits
+rows whose provenance is the union of the origins that produced them. The
+cost is one small object per field, which for a 150-line X file is nothing.
+
+### The ledger
+
+Every write records one entry:
+
+```
+experiment  rule            target                            parameter  raw      written  origin
+BRPI0202    planting.ppoe   CropManagementParameterOverrides  PLTPOP     "    5"  5.0      BRPI0202.MZX:79 *PLANTING DETAILS PPOE lvl 1
+BRPI0202    planting.ppop   CropManagement.sdens              -          "    7"  7.0      BRPI0202.MZX:79 *PLANTING DETAILS PPOP lvl 1
+BRPI0202    planting.plrs   CropManagementParameterOverrides  ROWSPC     "   80"  80.0     BRPI0202.MZX:79 *PLANTING DETAILS PLRS lvl 1
+BRPI0202    weather.wndht   PointParameterOverrides           WNDHT      "  2.0"  2.0      BRPI0201.WTH:4  @ INSI WNDHT
+```
+
+Written as JSONL beside the database, and summarised as a table on the
+terminal. `rule` is a stable identifier of the mapping decision — this is
+what makes a difference attributable to a *rule* rather than to a *number*,
+and what lets a fix be written as a test against that rule.
+
+### The coverage report: the other half of traceability
+
+The ledger says what was imported. A field that was **not** imported leaves
+no entry, and silence is exactly what we are trying to abolish. So the
+parser also reports, per section, every column it read and what became of
+it, in one of four states:
+
+| state | meaning |
+|---|---|
+| `mapped` | it reached `MasterInput`, and the ledger says where |
+| `equal-to-default` | read, compared, identical to the resolved dictionary default, so deliberately not written (the delta rule) |
+| `not-applicable` | absent from the file, or `-99` |
+| `dropped` | read and knowingly discarded, with the reason |
+
+**A column in none of these four states fails the import.** That rule is
+the backbone of collaboration here: it is impossible to add a section
+parser that quietly ignores half its columns, and the report is a
+machine-checkable answer to "what is left to do?" — no shared spreadsheet,
+no two people implementing the same field.
+
+---
+
+## 6. The delta rule, in one place
+
+The mapping writes an override row **only when the imported value differs
+from the default a simulation would get anyway**. Two things must be right
+for that to work, and both belong in `defaults.py`:
+
+1. **Which default.** `Variables` carries `Default_Value_Datamill` and
+   `defaultValueOtherSource`, and the other source has priority: its value
+   is used when it has one, the datamill value only when it is empty.
+   `ParameterResolver` resolves exactly that pair, in that order.
+   `DefaultOracle` must give the same answer to the same question, or an
+   import will write deltas the export then reads as no-ops, or worse omit
+   a value because it compared against the wrong default.
+2. **Which name.** An override names the `ModelsDictionary` `Champ`, never
+   the model file's column: `ROWSPC` not `PLRS`, `SDEPHT` not `PLDP`,
+   `PLTPOP` not `PPOE`, `IRRCOD` not `IROP`, `PRCROP` not `PCR`, `IDAYIC`
+   not `ICDAT`. The X writer translates; the database stores the Champ. The
+   resolver refuses a row naming the file's spelling, which is how this was
+   caught the first time.
+
+The cheapest way to keep (1) honest is to not reimplement it: `DefaultOracle`
+asks `ParameterResolver` for the resolved default and compares against
+that. One implementation, one rule, and a contract test that the oracle and
+the resolver agree on every Champ of every table the import touches.
+
+---
+
+## 7. What is refused, and how
+
+`BRPI0202` is a real factorial: 8 treatments over 4 cultivars and 2
+fields, with 2 irrigation levels. Flattening it to 8 `SimUnitList` rows is
+faithful, and the mapping document accepts it. Other constructions are not
+representable, and the import must say so **before writing anything**:
+
+- a treatment whose crop is not in `ListCultivars`, so no cultivar can be
+  pointed at;
+- a weather station the `.WTH` files do not cover for the simulated years;
+- `*CHEMICAL APPLICATIONS` and `*ENVIRONMENT MODIFICATIONS`, which have no
+  place in `MasterInput` at all;
+- a sequence or rotation inside one X file, until the successive import is
+  written.
+
+Each is a named specification in `applicability.py` with its own message,
+its own test, and a `survey()` that reports the whole corpus at once — the
+same shape as the DSSAT converter's guard. A refusal is an outcome, not a
+failure: `agriscale import` over 600 experiments must end with "412
+imported, 188 declined, by reason", which is also the honest measure of how
+much of DSSAT `MasterInput` covers.
+
+---
+
+## 8. How several people work on this at once
+
+The work splits along the module boundaries above, and the contracts are
+the types in `experiment.py` and `changeset.py`. **Those two files are
+written and reviewed first, before anything else starts.** After that:
+
+| stream | files | depends on | can start |
+|---|---|---|---|
+| A. fixed-format reading | `fixed_format.py` | nothing | immediately |
+| B. section parsers | `sections.py`, `xfile.py` | the IR + A | after the IR |
+| C. soil and weather | `solfile.py`, `wthfile.py` | the IR + A | after the IR |
+| D. identity, defaults, mapping | `identity.py`, `defaults.py`, `mapping.py` | the IR, `ChangeSet` | after the IR, against hand-built IR values |
+| E. repository | `repository.py` | `ChangeSet` | immediately after `ChangeSet` |
+| F. round trip and comparison | `roundtrip.py` | the CLI only | immediately, against a stub importer |
+
+Stream D needs no parser: it is tested against `Experiment` values built by
+hand, which is also the cheapest way to test a mapping rule. Stream F needs
+no importer: it is tested with an import that returns a known `ChangeSet`.
+
+### The conventions that keep this reviewable
+
+- **One section, one parser, one test file, one golden file.** A pull
+  request adds a file rather than editing a shared one.
+- **Every parser test is a real experiment from `dssat-csm-data`**, quoted
+  as a short excerpt in the test, never a file copied into the repository.
+  The corpus stays external; the tests stay readable.
+- **A test asserts a value the file actually contains.** The `TDEP`
+  incident is the warning: the dictionary default was already 25, so a test
+  overriding it to 25 asserted the opposite of its own name and passed. A
+  test of a mapping rule must use a value no default can produce.
+- **No test writes into a shipped fixture.** `masterinput_copy` and a
+  `tmp_path` database; the digest guard in `tests/test_selftest.py` will
+  catch a fixture that drifted.
+- **The ledger and the coverage report are asserted, not printed.** A rule
+  that produces no ledger entry is a rule nobody can trace.
+
+---
+
+## 9. Maintenance: the questions a newcomer will ask
+
+**"How do I add support for a section?"** Write a parser in its own module,
+register it under its header, extend the IR with its level type, add the
+mapping rule and its ledger `rule` name, and declare each of its columns in
+one of the four coverage states. Five files, none of them shared.
+
+**"A number comes out wrong. Where do I look?"** The ledger entry for that
+parameter gives the file, the line and the rule. If the raw value is right
+and the written value wrong, it is the mapping; if the raw value is wrong,
+it is the parser; if neither, it is the export, which is a different
+document.
+
+**"Why is this value not in the database?"** The coverage report says
+`equal-to-default`, `not-applicable` or `dropped`, with the reason. If it
+says none of those, the import would have failed.
+
+**"Can I import a STICS workspace?"** The pipeline, `ChangeSet`,
+`provenance`, `repository` and `roundtrip` are model-agnostic by
+construction. A `SticsImporter` writes three parse modules, its
+applicability rules and its mapping, and reuses the rest. JavaSTICS ships
+175 example workspaces, which is the second corpus.
+
+---
+
+## 10. Decisions still open
+
+These need an answer before the code that depends on them is written, and
+they are deliberately left out of the design above.
+
+1. **`GeneralInformation`.** The mapping document asks for a table keyed by
+   the experiment, not by the database. It is the one new table the import
+   needs; the override tables cover everything else. Keyed by what —
+   `code`, or a surrogate referenced from `SimUnitList`?
+2. **Comparison tolerance.** Same engine, same machine, so an identical
+   input gives an identical output; but a unit conversion in the import
+   (irrigation dates relative to sowing, `wind × 86.4` in the weather
+   writer) can move a value by a rounding step. Exact equality per variable,
+   or a relative tolerance, and which variables are the verdict?
+3. **Where an import lands.** A new `MasterInput` per experiment, or many
+   experiments in one database? The second is the realistic use and makes
+   identity collisions a real risk, which is why `identity.py` exists.
+4. **Weather years.** `RaClimateD` is one row per day per point. A `.WTH`
+   covering twenty years is 7300 rows per experiment; 600 experiments is a
+   different order of magnitude. Import the years a treatment needs, or all
+   of them?
