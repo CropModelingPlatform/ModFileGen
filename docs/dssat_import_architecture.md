@@ -42,7 +42,7 @@ value. Yield, biomass, dates and water balance are what must agree.
 
 - No link to `dssat-csm-data` at run time. Experiments are read and
   converted; the corpus is a source of test material, not a dependency.
-- No attempt to import what `MasterInput` cannot represent. Section 7 says
+- No attempt to import what `MasterInput` cannot represent. Section 8 says
   what that is and what happens instead.
 - No new columns in `MasterInput`. Everything the schema lacks goes to the
   five override tables, which is the mapping document's whole argument and
@@ -133,6 +133,7 @@ src/modfilegen/
       applicability.py    (2) what cannot be represented, refused by name
       identity.py         (3) deterministic ids
       defaults.py         (3) the DefaultOracle: the delta rule
+      conversions.py      (3) one inverse per export conversion, pure
       mapping.py          (3) Experiment -> ChangeSet
     changeset.py          ( ) ChangeSet, Row, OverrideRow, Ledger
     provenance.py         ( ) Sourced[T], the ledger and its report
@@ -216,6 +217,7 @@ line below answers a difficulty this import actually has.
 | **Deterministic identity function** | `identity.py` | ids are a pure function of the experiment code and the file's own numbers, so re-importing is idempotent instead of duplicating |
 | **Template Method** | `roundtrip.py` | run → import → export → run → compare is fixed; what varies is the model and the comparison tolerance |
 | **Golden file / characterisation test** | every parser | the corpus is the specification. A parser's test is a real file and the IR it must produce. |
+| **Paired inverse, tested against its forward** | `conversions.py` | an import that reimplements the export's arithmetic drifts from it. Each inverse names the export function it undoes, and a contract test asserts the pair. Section 7. |
 
 Two patterns deliberately **not** adopted:
 
@@ -324,7 +326,84 @@ the resolver agree on every Champ of every table the import touches.
 
 ---
 
-## 7. What is refused, and how
+## 7. Conversions: every inverse is derived from the export
+
+Some values do not cross between DSSAT and `MasterInput` unchanged. The
+export already converts them, and **the import must invert the conversion
+the export actually performs, not a conversion that looks right.** A
+mapping rule that reimplements the arithmetic from the agronomy and gets a
+factor wrong produces a database that exports to a different file, and the
+round trip then reports a difference whose cause is the importer.
+
+So the process rule is as literal as it sounds:
+
+> Every mapping rule names, in its docstring, the export function it
+> inverts — `module:function` — and a contract test asserts the pair.
+
+If someone changes a conversion in the export, the paired test fails and
+names the mapping rule that has to follow. That is the whole maintenance
+mechanism; there is no other way to keep two directions of one arithmetic
+in step over years.
+
+### The conversions that exist today, and what the inverse costs
+
+| export conversion | where | inverse |
+|---|---|---|
+| `SLLL = wwp / 100 × fine_earth` | `dssatsoilconverter:layer_line` | needs `fine_earth` — **with context** |
+| `SDUL = wfc / 100 × fine_earth` | same | same |
+| `SSAT = ssat × fine_earth` | same | same |
+| `SLOC = organicc × fine_earth` | same | same |
+| `SLNI = organicnstock × fine_earth` | same | same |
+| `fine_earth = 1 − cf / 100` | `dssatsoilconverter:fine_earth_fraction` | `cf = (1 − fine_earth) × 100`, and `SLCF` *is* `cf`, written unchanged |
+| `SH2O` interpolated between `SLLL` and `SDUL` | `dssatxconverter:initial_water_content` | `pct = (SH2O − SLLL) / (SDUL − SLLL) × 100` — **with context** |
+| `WIND = wind × 86.4` | `dssatweatherconverter_v2` | `/ 86.4`, exact up to the printed `%6.0f` |
+| `RESN = round(100 × NFerti, 2)` | `dssatxconverter:writeBlockResidues` | `/ 100`, **lossy by the rounding** |
+| `IDATE = sowingdate + DIrrigation` | `dssatxconverter:writeBlockIrrigationWaterData` | `DIrrigation = doy(IDATE) − sowingdate` — **with context**, the sowing date |
+| `SLDR` from `DrainFAO` through a 7-class table | `dssatsoilconverter:drainage_rate` | **many-to-one**: several classes can share an `SLDR` |
+| `SSAT` fallback `wfc × 1.01 / 100` when no `ssat` | `dssatsoilconverter:resolve_ssat` | **not injective**: the absence of a value and a value become the same file |
+| a `simple` soil written as two layers, 30 cm and total depth, carbon and N zeroed below | `dssatsoilconverter:export` | **export only**: an imported profile is `detailed`, with its own layers |
+| `site_code = "XX" + idMangt[:4] + "0101"` | same | **not recoverable**, and must not be attempted |
+
+**The order this imposes.** `SLCF` must be read before `SLLL`, `SDUL`,
+`SSAT`, `SLOC` and `SLNI`, because it is the context those five inverses
+need. `SLLL` and `SDUL` before the initial water content. The sowing date
+before any dated operation. The mapping is therefore not a loop over
+fields in file order; it is a small dependency order, written down once in
+`mapping.py` and tested.
+
+### The four classes, and what each one means for the verdict
+
+1. **Direct** — the value is written unchanged. `SLCF`, `SALB`, `SLRO`,
+   `SLHW`. Nothing to invert.
+2. **Invertible** — a factor or an offset, recovered exactly. `WIND`.
+3. **Invertible with context** — exact, given another field that must be
+   read first. The five fine-earth conversions, `SH2O`, the dated
+   operations. The context is named in the rule and in its test.
+4. **Not invertible** — `resolve_ssat`'s fallback, the `DrainFAO` table,
+   the `simple` two-layer expansion, the invented site code. Here the
+   import stores the value DSSAT gave it, records the class in the ledger,
+   and **the round trip still passes**, because the comparison is on
+   outputs: a database that says `ssat = 0.42` explicitly and one that
+   derives 0.42 from `wfc` export the same file and run identically.
+
+That last point is why the whole design compares outputs rather than
+databases, and it is worth stating plainly: **a non-invertible conversion
+is not a defect of the import.** It is a loss of *representation*, not of
+*behaviour*. The ledger records which values went through one, so that a
+reader of an imported database knows that `ssat` there was derived and not
+measured — which is exactly the kind of thing that, unrecorded, becomes a
+false measurement three years later.
+
+### Where this lives
+
+`Importer/DssatImporter/conversions.py`, one function per inverse, each
+named after the export function it undoes, each with the context it
+requires as an explicit argument rather than read from a connection. Pure
+functions, so the contract tests are arithmetic and cost nothing to run.
+
+---
+
+## 8. What is refused, and how
 
 `BRPI0202` is a real factorial: 8 treatments over 4 cultivars and 2
 fields, with 2 irrigation levels. Flattening it to 8 `SimUnitList` rows is
@@ -348,7 +427,7 @@ much of DSSAT `MasterInput` covers.
 
 ---
 
-## 8. How several people work on this at once
+## 9. How several people work on this at once
 
 The work splits along the module boundaries above, and the contracts are
 the types in `experiment.py` and `changeset.py`. **Those two files are
@@ -386,18 +465,21 @@ no importer: it is tested with an import that returns a known `ChangeSet`.
 
 ---
 
-## 9. Maintenance: the questions a newcomer will ask
+## 10. Maintenance: the questions a newcomer will ask
 
 **"How do I add support for a section?"** Write a parser in its own module,
 register it under its header, extend the IR with its level type, add the
 mapping rule and its ledger `rule` name, and declare each of its columns in
-one of the four coverage states. Five files, none of them shared.
+one of the four coverage states. Five files, none of them shared. If a
+field of that section is converted on the way out, the rule names the
+export function it inverts and gains a paired test — section 7.
 
 **"A number comes out wrong. Where do I look?"** The ledger entry for that
 parameter gives the file, the line and the rule. If the raw value is right
-and the written value wrong, it is the mapping; if the raw value is wrong,
-it is the parser; if neither, it is the export, which is a different
-document.
+and the written value wrong, it is the mapping — and if that rule inverts
+an export conversion, the paired contract test of section 7 says whether
+the two directions still agree. If the raw value is wrong, it is the
+parser; if neither, it is the export, which is a different document.
 
 **"Why is this value not in the database?"** The coverage report says
 `equal-to-default`, `not-applicable` or `dropped`, with the reason. If it
@@ -411,7 +493,7 @@ applicability rules and its mapping, and reuses the rest. JavaSTICS ships
 
 ---
 
-## 10. Several experiments in one `MasterInput`
+## 11. Several experiments in one `MasterInput`
 
 One database holds many experiments. That is the realistic use, and it is
 what makes identity a design problem rather than a detail: every id an
@@ -535,7 +617,7 @@ ids make re-import *possible*; they do not make it *silent*.
 
 ---
 
-## 11. The weather an experiment brings, and the comparison tolerance
+## 12. The weather an experiment brings, and the comparison tolerance
 
 ### All of it, not the years a treatment needs
 
@@ -548,7 +630,7 @@ so the rule is mechanical:
 
 Importing only the simulated years would make `RaClimateD` depend on the
 treatment that happened to be imported first, so a second experiment at the
-same station — which shares that station, by section 10 — would need the
+same station — which shares that station, by section 11 — would need the
 rows extended rather than reused, and the station would mean something
 different depending on the import order. A station is a measured record;
 it is imported as the record it is.

@@ -185,6 +185,38 @@ belongs to the writer, which reads the Champ through
 naming the file's spelling is refused at prefetch, with a message listing
 the Champ names of that table.
 
+**The import is designed, not written.**
+`docs/dssat_import_mapping.md` says where each field of a DSSAT experiment
+goes; `docs/dssat_import_architecture.md` says how the code that moves it
+is organised -- five pipeline stages, an immutable intermediate
+representation as the contract, provenance on every extracted value, a
+coverage report where a column in no declared state fails the import, and
+six work streams that can start in parallel. Read the second before writing
+any of it.
+
+Two of its sections will save a day each. **Section 11**: one `MasterInput`
+holds many experiments, `idExperiment` is `<stem><crop>` from the *file
+name* and not the code inside the file -- across `dssat-csm-data`, four
+`*EXP.DETAILS` codes are declared by two files each and five files
+disagree with their own name, so keying on the header would merge two
+experiments in silence. Managements, initial conditions, policies and
+operations are namespaced per experiment; soils, stations and weather are
+deliberately shared, and a shared row that already exists with different
+values is refused rather than overwritten.
+
+**Section 7**: some values do not cross unchanged, and **the import must
+invert the conversion the export actually performs**, which is why every
+mapping rule names the export function it inverts and is paired with a
+contract test. Three things in there are easy to get wrong: the five
+fine-earth soil conversions all need `SLCF` read first, so the mapping is
+a dependency order and not a loop; dated operations need the sowing date;
+and a handful of conversions are not invertible at all --
+`resolve_ssat`'s `wfc * 1.01` fallback, the `DrainFAO` class table, the
+`simple` soil written as two layers. Those are a loss of representation,
+not of behaviour, so the round trip still passes -- the comparison is on
+outputs, at `abs(a - b) <= 1e-4 * max(1.0, abs(a), abs(b))`, with
+integer-valued variables compared exactly.
+
 **Which default, of the two.** `Variables` carries
 `Default_Value_Datamill` and `defaultValueOtherSource`, and **the other
 source has priority**: its value is used when it has one, and the datamill

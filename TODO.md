@@ -63,6 +63,26 @@ and linked to an issue or pull request when one exists.
   daily rows over 1049 files and 212 stations, median 1096 rows per
   station, and a second experiment at the same station adds none of them.
 
+  Its section 7 is the one to read before writing a mapping rule: some
+  values do not cross unchanged, and **the inverse is derived from the
+  export, not from the agronomy**. Every mapping rule names in its
+  docstring the export function it inverts, and a contract test asserts
+  the pair, so a change to a conversion in the export fails a test that
+  names the rule which has to follow. The conversions that exist today are
+  tabulated there with their class: direct, invertible, invertible with
+  context, not invertible.
+
+  Two consequences worth knowing before coding. The five fine-earth soil
+  conversions (`SLLL`, `SDUL`, `SSAT`, `SLOC`, `SLNI` are all multiplied
+  by `1 - cf/100`) need `SLCF` read first, and the dated operations need
+  the sowing date, so the mapping is a small dependency order rather than
+  a loop in file order. And a few conversions are not invertible at all --
+  `resolve_ssat`'s `wfc * 1.01` fallback, the seven-class `DrainFAO`
+  table, the `simple` soil written as two layers, the invented soil site
+  code. That is a loss of representation and not of behaviour: the round
+  trip still passes, because the comparison is on outputs, and the ledger
+  records that the value was derived rather than measured.
+
   The comparison is `abs(a - b) <= 1e-4 * max(1.0, abs(a), abs(b))`:
   relative at 1e-4 with an absolute floor so a value near zero is compared
   on its own scale. Integer-valued variables -- dates, days of year,
