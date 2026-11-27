@@ -411,24 +411,139 @@ applicability rules and its mapping, and reuses the rest. JavaSTICS ships
 
 ---
 
-## 10. Decisions still open
+## 10. Several experiments in one `MasterInput`
 
-These need an answer before the code that depends on them is written, and
-they are deliberately left out of the design above.
+One database holds many experiments. That is the realistic use, and it is
+what makes identity a design problem rather than a detail: every id an
+import invents must be unique against experiments imported before it, and
+must be the *same* id if the same experiment is imported again.
 
-1. **`GeneralInformation`.** The mapping document asks for a table keyed by
-   the experiment, not by the database. It is the one new table the import
-   needs; the override tables cover everything else. Keyed by what —
-   `code`, or a surrogate referenced from `SimUnitList`?
-2. **Comparison tolerance.** Same engine, same machine, so an identical
+### What identifies an experiment
+
+Not the code inside the file. `*EXP.DETAILS: BRPI0202MZ` looks like the
+natural key and is not one: across the 300 X files of `dssat-csm-data`,
+**four codes are declared by two files each** and five files disagree with
+their own name, because a file copied to start a new experiment kept the
+original's header line:
+
+```
+Alfalfa/AGZG1502.ALX          declares AGZG1501AL
+Brachiaria/CCCA8091.BRX       declares CCCA8001BR
+ClimateChange/CAPE8404.SNX    declares CAPE8403SN
+ClimateChange/CAPE8405.SNX    declares CAPE8403SN
+Lentil/SWIF0002.LTX           declares SWIF0607LT
+```
+
+The **file name** is reliable where the header is not. DSSAT's own
+convention is `IIS Y YNN . CCX` — institute, site, year, experiment number,
+crop — and the stem alone is not enough, because `UFGA8401` exists as
+cowpea, peanut, pigeonpea and soybean. Stem plus crop is:
+
+> `idExperiment = <stem><crop>`, upper case: `BRPI0202` + `MZ` =
+> `BRPI0202MZ`.
+
+Checked over the whole corpus: **300 files, 300 distinct keys, no
+collision.** It is deterministic, so a re-import lands on the same row; it
+is readable, so a `SimUnitList` row says where it came from; and it is the
+code a DSSAT user already knows.
+
+The declared code is still imported, as **data** in a
+`declared_code` column, and a mismatch with the file name is reported by
+the coverage report rather than silently preferred. The five files above
+are a test case, not a nuisance: an import that keyed on the header would
+merge two experiments into one and nobody would see it.
+
+### The table, and what points at it
+
+```
+GeneralInformation (
+    idExperiment  TEXT PRIMARY KEY,   -- BRPI0202MZ
+    declared_code TEXT,               -- what *EXP.DETAILS says, even if it differs
+    title         TEXT,               -- MAIZE IRRIGATED AND RAINFALL
+    people        TEXT,
+    address       TEXT,
+    site          TEXT,
+    notes         TEXT,               -- the publications, verbatim
+    parea REAL, prno REAL, plen REAL, pldr REAL, plsp REAL, play REAL,
+    harea REAL, hrno REAL, hlen REAL, harm REAL,   -- the PAREA line
+    source_file   TEXT,               -- Maize/BRPI0202.MZX
+    imported_at   TEXT
+)
+```
+
+and `SimUnitList` gains one nullable column:
+
+```
+ALTER TABLE SimUnitList ADD COLUMN idExperiment TEXT
+    REFERENCES GeneralInformation (idExperiment);
+```
+
+**Why a column on `SimUnitList` and not a junction table.** The relation is
+one experiment to many simulations, never many to many: a simulation
+belongs to the experiment it was imported from, or to none. A junction
+table would advertise a freedom that does not exist and cost a join on
+every provenance question. Nullable because every existing row has no
+declared provenance, which is the truthful value for a simulation nobody
+imported.
+
+### What is namespaced, and what is deliberately shared
+
+This is the part that decides whether two experiments can coexist. Some
+entities belong to one experiment; others are genuinely the same thing seen
+twice, and duplicating them would be the bug.
+
+| entity | key the import builds | shared? |
+|---|---|---|
+| `GeneralInformation` | `BRPI0202MZ` | no — one per experiment |
+| `CropManagement` | `BRPI0202MZ_T1` … one per treatment | no |
+| `InitialConditions` | `BRPI0202MZ_IC2` — the file's `IC` level | no |
+| operations (`idIrrigation`, `idFertInorg`, `idFertOrga`, `IdTillOp`) | `BRPI0202MZ_MI1_3` — level then number | no |
+| policies (`IrrigationPolicyCode`, …) | `BRPI0202MZ_MI1` — the file's level | no |
+| `SimUnitList.idsim` | the existing convention, `{idPoint}_{StartYear}_{idMangt}_{idOption}` | no — it inherits the namespace through `idMangt` |
+| `Soil.IdSoil` | `ID_SOIL` as the file writes it: `BRPI020001` | **yes** |
+| `Coordinates.idPoint` | `WSTA`: `BRPI0201` | **yes** |
+| `RaClimateD` | `(idPoint, w_date)` | **yes** |
+
+DSSAT soil ids and station codes are already globally namespaced by
+convention — institute, site, number — and two experiments at the same site
+really do use the same soil profile and the same weather. Namespacing them
+per experiment would store the same profile ten times and make a change to
+it a ten-row edit.
+
+Sharing has a price, and it is a rule: **when an imported soil or station
+already exists with different values, the import is refused by name, not
+overwritten.** Another experiment depends on that row; silently changing it
+would alter a simulation nobody touched. The message names both the id and
+the fields that differ, and `--replace` is the explicit way through.
+
+Likewise, importing an experiment whose `idExperiment` is already present
+is refused unless `--replace` is given, because a re-import that
+overwrote would destroy whatever was edited by hand since. Deterministic
+ids make re-import *possible*; they do not make it *silent*.
+
+### Two decisions this leaves
+
+- **The namespace separator.** `BRPI0202MZ_T1` reads well and matches the
+  existing `idsim` convention, which already joins parts with `_`. But
+  `idMangt` is `VARCHAR(50)` and some corpora have longer names, so the
+  identity function must be length-checked rather than trusted.
+- **Scoping across corpora.** `BRPI0202MZ` is unique inside
+  `dssat-csm-data`. Nothing stops a user's own experiment from reusing the
+  code. Rather than invent a namespace nobody asked for, the collision is
+  reported and `--as <idExperiment>` renames the incoming one — the person
+  importing knows which experiment they meant, and the code cannot.
+
+---
+
+## 11. Decisions still open
+
+1. **Comparison tolerance.** Same engine, same machine, so an identical
    input gives an identical output; but a unit conversion in the import
    (irrigation dates relative to sowing, `wind × 86.4` in the weather
    writer) can move a value by a rounding step. Exact equality per variable,
    or a relative tolerance, and which variables are the verdict?
-3. **Where an import lands.** A new `MasterInput` per experiment, or many
-   experiments in one database? The second is the realistic use and makes
-   identity collisions a real risk, which is why `identity.py` exists.
-4. **Weather years.** `RaClimateD` is one row per day per point. A `.WTH`
-   covering twenty years is 7300 rows per experiment; 600 experiments is a
+2. **Weather years.** `RaClimateD` is one row per day per point. A `.WTH`
+   covering twenty years is 7300 rows per experiment; 300 experiments is a
    different order of magnitude. Import the years a treatment needs, or all
-   of them?
+   of them? Sharing stations across experiments makes this cheaper than it
+   looks: the second experiment at `BRPI0201` adds no weather at all.

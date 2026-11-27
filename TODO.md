@@ -33,9 +33,29 @@ and linked to an issue or pull request when one exists.
   fails the import), `DefaultOracle` asking `ParameterResolver` for the
   delta rule rather than reimplementing it, a repository writing one
   transaction per experiment, and deterministic ids so a re-import is
-  idempotent. It also lists the six streams the work splits into and the
-  four decisions still open -- `GeneralInformation`'s key, the comparison
-  tolerance, one database or many, and how many weather years to import. The structure fits: simulations, managements, operations,
+  idempotent. It also lists the six streams the work splits into.
+
+  Two of its open decisions are now settled, in its section 10. One
+  `MasterInput` holds many experiments, and `idExperiment` is the file
+  name, not the code inside the file: across the 300 X files of
+  `dssat-csm-data`, `<stem><crop>` gives 300 distinct keys and no
+  collision, while the declared `*EXP.DETAILS` code is shared by two files
+  four times over and disagrees with its own file name five times, because
+  a copied file keeps the original's header. The declared code is imported
+  as data and a mismatch is reported. `GeneralInformation` is keyed by
+  `idExperiment` and `SimUnitList` gains a nullable `idExperiment` column
+  -- a column and not a junction table, because the relation is one
+  experiment to many simulations and never many to many.
+
+  The identity table in that section says what is namespaced per
+  experiment (managements, initial conditions, policies, operations) and
+  what is deliberately shared (soils, stations, weather), with the rule
+  that follows from sharing: an imported soil or station that already
+  exists with different values is refused by name rather than overwritten,
+  since another experiment depends on it.
+
+  Still open: the comparison tolerance, and how many weather years an
+  experiment brings in. The structure fits: simulations, managements, operations,
   soil, weather, cultivars. What does not, and changes results, is a second
   layer of detail -- row spacing and sowing depth, fertiliser material and
   depth, irrigation method per application, initial residue mass and its
