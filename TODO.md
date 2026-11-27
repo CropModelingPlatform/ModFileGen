@@ -54,8 +54,24 @@ and linked to an issue or pull request when one exists.
   exists with different values is refused by name rather than overwritten,
   since another experiment depends on it.
 
-  Still open: the comparison tolerance, and how many weather years an
-  experiment brings in. The structure fits: simulations, managements, operations,
+  The last two are settled too, in its section 11. **All** the weather
+  attached to an experiment is imported, not the simulated years: for each
+  `WSTA` of `*FIELDS`, every `Weather/WSTA*.WTH` in full. Importing only
+  the simulated years would make a shared station mean something different
+  depending on which experiment was imported first. The volume does not
+  argue otherwise -- the entire `dssat-csm-data` weather corpus is 582 783
+  daily rows over 1049 files and 212 stations, median 1096 rows per
+  station, and a second experiment at the same station adds none of them.
+
+  The comparison is `abs(a - b) <= 1e-4 * max(1.0, abs(a), abs(b))`:
+  relative at 1e-4 with an absolute floor so a value near zero is compared
+  on its own scale. Integer-valued variables -- dates, days of year,
+  counts, flags -- are compared exactly, since `Harvest = 619` against 620
+  is a different simulation. Both sides are read by the same reader from
+  the engine's own output, so the printed precision quantises A and B
+  identically, which is what makes 1e-4 attainable. A variable present on
+  one side only, or a different number of rows, is a difference and never a
+  tolerated one. The structure fits: simulations, managements, operations,
   soil, weather, cultivars. What does not, and changes results, is a second
   layer of detail -- row spacing and sowing depth, fertiliser material and
   depth, irrigation method per application, initial residue mass and its

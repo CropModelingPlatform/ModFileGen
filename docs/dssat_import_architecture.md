@@ -535,15 +535,69 @@ ids make re-import *possible*; they do not make it *silent*.
 
 ---
 
-## 11. Decisions still open
+## 11. The weather an experiment brings, and the comparison tolerance
 
-1. **Comparison tolerance.** Same engine, same machine, so an identical
-   input gives an identical output; but a unit conversion in the import
-   (irrigation dates relative to sowing, `wind × 86.4` in the weather
-   writer) can move a value by a rounding step. Exact equality per variable,
-   or a relative tolerance, and which variables are the verdict?
-2. **Weather years.** `RaClimateD` is one row per day per point. A `.WTH`
-   covering twenty years is 7300 rows per experiment; 300 experiments is a
-   different order of magnitude. Import the years a treatment needs, or all
-   of them? Sharing stations across experiments makes this cheaper than it
-   looks: the second experiment at `BRPI0201` adds no weather at all.
+### All of it, not the years a treatment needs
+
+**Every day of weather attached to the experiment is imported**, whatever
+the simulated window. A station is a 4-character `WSTA` code and its record
+is spread over as many files as there are years, named `WSTA` + `YY` + `01`,
+so the rule is mechanical:
+
+> for each `WSTA` in `*FIELDS`, import every `Weather/WSTA*.WTH`, in full.
+
+Importing only the simulated years would make `RaClimateD` depend on the
+treatment that happened to be imported first, so a second experiment at the
+same station — which shares that station, by section 10 — would need the
+rows extended rather than reused, and the station would mean something
+different depending on the import order. A station is a measured record;
+it is imported as the record it is.
+
+The volume does not argue otherwise. Measured over `dssat-csm-data`:
+
+| | |
+|---|---|
+| weather files | 1049, over 212 distinct stations |
+| files per station | 1 to 41 (87 stations have one, `CNPE` and `ROR1` have 41) |
+| daily rows per station | median 1096, maximum 19358 |
+| the entire corpus | **582 783 daily rows** |
+
+The whole corpus of weather is under 600 000 rows in `RaClimateD`, which
+SQLite does not notice, and sharing stations means the second experiment at
+`BRPI0201` adds none of them. A reader worried about `RaClimateD` should be
+worried about something else.
+
+### The comparison: 1e-4
+
+A variable of outputs A and B agrees when
+
+```python
+abs(a - b) <= 1e-4 * max(1.0, abs(a), abs(b))
+```
+
+Relative at 1e-4, with an absolute floor of 1e-4 so that a value near zero
+is compared on its own scale rather than on a ratio that has none: a yield
+of 0.0 against 1e-12 must pass, and 0.019 against 0.021 must fail.
+
+Three qualifications, each of which is a decision and not a detail:
+
+1. **Integer-valued variables are compared exactly**, with no tolerance:
+   dates, days of year, counts, flags. `Harvest = 619` against `620` is a
+   different simulation, not a rounding step, and this is exactly the
+   difference the `IHARI = M` work turned on.
+2. **Both sides are read by the same reader, from the engine's own
+   output.** `Summary.OUT` prints a yield with limited precision, so the
+   value is already quantised before anyone compares it — but identically
+   on both sides, which is what makes 1e-4 attainable rather than merely
+   strict. Comparing a parsed output against an internally computed value
+   would compare a number with its own rounding.
+3. **A variable present on one side and absent on the other is a
+   difference**, never a tolerated one, and so is a different number of
+   rows. A missing season is the failure mode this whole round trip exists
+   to catch; swallowing it as "no value to compare" would be the one bug
+   that hides all the others.
+
+The verdict is per variable and reported per variable, with the provenance
+of the inputs that produced it — section 5. A single aggregate pass/fail
+would tell us that something moved without telling us what, which is the
+state we are trying to leave.
