@@ -185,6 +185,21 @@ belongs to the writer, which reads the Champ through
 naming the file's spelling is refused at prefetch, with a message listing
 the Champ names of that table.
 
+**Which default, of the two.** `Variables` carries
+`Default_Value_Datamill` and `defaultValueOtherSource`, and **the other
+source has priority**: its value is used when it has one, and the datamill
+value only when it is empty. Every query in the package writes that as
+`IFNULL(defaultValueOtherSource, Default_Value_Datamill) AS dv`, and
+`ParameterResolver._load_definitions` as the equivalent `COALESCE`. So
+"the dictionary default" always means that pair resolved in that order --
+including when deciding whether an override is a delta worth storing.
+
+The fallback rests on an invariant: `IFNULL` catches SQL NULL alone, so a
+cell holding an empty string or the four letters `NULL` would win over a
+real datamill default and lose it without a word. Both shipped
+dictionaries hold only true NULLs, and
+`tests/test_dictionary_default_priority.py` fails if an edit changes that.
+
 The rule: **store a value only when it differs from the `ModelsDictionary`
 default**, so the tables hold the delta between an experiment and the
 model's own defaults. That keeps `MasterInput` model-neutral and an import

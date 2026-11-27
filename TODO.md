@@ -117,6 +117,20 @@ and linked to an issue or pull request when one exists.
   timing is unchanged (0.62-0.63 s over three repeats each). With rows, the
   X file shows `PCR = WH`, `ICRES = 2500` and `IR002 IR004 IR002` on the
   three irrigations, and the yields move.
+- [x] The two ModelsDictionary default columns are resolved in the right
+  order everywhere: `defaultValueOtherSource` first, `Default_Value_Datamill`
+  only when it is empty. Checked across the package -- all twenty query
+  sites already wrote `IFNULL(defaultValueOtherSource,
+  Default_Value_Datamill) AS dv`, and the resolver the equivalent
+  `COALESCE`; nothing read either column on its own.
+
+  What was missing was a test of the rule rather than of its callers, and a
+  guard on what it rests upon: `IFNULL` falls back on SQL NULL alone, so an
+  other-source cell holding `''` or the word `NULL` -- what a spreadsheet
+  edit produces most easily -- would win over a real datamill default and
+  lose it silently. Both shipped dictionaries hold only true NULLs (2639
+  and 1659 of them, 430 and 416 real values), and
+  `tests/test_dictionary_default_priority.py` now fails if that changes.
 - [x] The other three operation families read the level too.
   `writeBlockFertilizer` reads `IFTYPE`, `FERCOD` and `DFERT` per
   `idFertInorg` -- the material, the placement and the depth of one
