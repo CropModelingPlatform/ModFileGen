@@ -830,11 +830,21 @@ def writeBlockIrrigationWaterData(
     return fileContent
      
 
-def writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection, Dv_ferti):
+def writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection, Dv_ferti, parameter_resolver=None):
+    """The dated inorganic fertiliser applications.
+
+    FMCD, FACD and FDEP -- the material, the placement and the depth --
+    belong to the single application, not to the policy: urea broadcast
+    once and ammonium sulphate banded the next time is two different
+    lines. They are read per idFertInorg from OperationParameterOverrides,
+    under the dictionary Champs IFTYPE, FERCOD and DFERT, and fall back to
+    the dictionary default when no row names them.
+    """
     fileContent = ""
     dssat_queryRead  = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
     fetchAllQuery  = """SELECT SimUnitList.idsim, SimUnitList.StartYear, CropManagement.Sowingdate, InorganicFOperations.IFNumber,
+                InorganicFOperations.idFertInorg,
                 InorganicFOperations.N, InorganicFOperations.P, InorganicFOperations.Dferti FROM (InorganicFertilizationPolicy INNER JOIN 
                 (CropManagement INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt) ON InorganicFertilizationPolicy.InorgFertiPolicyCode 
                 = CropManagement.InoFertiPolicyCode) INNER JOIN InorganicFOperations ON InorganicFertilizationPolicy.InorgFertiPolicyCode =
@@ -855,15 +865,19 @@ def writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, mas
         elif Dv_ferti == "D":
             fileContent += v_fmt_fertilizers["FDATE"].format(str(int(dataTable["Dferti"].values[i])))
         
-        rw = DT[DT["Champ"] == "IFTYPE"]
-        Dv = rw["dv"].values[0] 
-        fileContent += v_fmt_fertilizers["FMCD"].format(Dv)
-        rw = DT[DT["Champ"] == "FERCOD"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_fertilizers["FACD"].format(Dv)
-        rw = DT[DT["Champ"] == "DFERT"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_fertilizers["FDEP"].format(float(Dv))
+        operation = dataTable["idFertInorg"].values[i]
+
+        def per_operation(champ):
+            return operation_parameter(
+                parameter_resolver, operation, FERTILIZER_TABLE, champ,
+                DT[DT["Champ"] == champ]["dv"].values[0],
+            )
+
+        fileContent += v_fmt_fertilizers["FMCD"].format(per_operation("IFTYPE"))
+        fileContent += v_fmt_fertilizers["FACD"].format(per_operation("FERCOD"))
+        fileContent += v_fmt_fertilizers["FDEP"].format(
+            float(per_operation("DFERT"))
+        )
         fileContent += v_fmt_fertilizers["FAMN"].format(dataTable["N"].values[i])
         fileContent += v_fmt_fertilizers["FAMP"].format(dataTable["P"].values[i])
         rw = DT[DT["Champ"] == "AKFER"]
@@ -885,13 +899,21 @@ def writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, mas
     return fileContent
 
 
-def writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Connection, master_input_connection):
+def writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Connection, master_input_connection, parameter_resolver=None):
+    """The organic applications, one line per operation.
+
+    RINP and RMET -- how much of the residue was incorporated, and by what
+    method -- belong to the single application, so they are read per
+    idFertOrga from OperationParameterOverrides. RCOD, RAMT, RESN, RESP and
+    RDEP stay data: they come from ListResidues and OrganicFOperations.
+    """
     fileContent = ""
     dssat_queryRead = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
     fetchAllQuery = """SELECT SimUnitList.idsim, SimUnitList.StartYear, CropManagement.sowingdate, ListResidues.idresidueDssat, 
                 OrganicFOperations.In_OnManure, OrganicFOperations.Qmanure, OrganicFOperations.Dferti, OrganicFOperations.NFerti, 
-                OrganicFOperations.PFerti, SoilTillageOperations.STNumber, SoilTillageOperations.DepthResLow, OrganicFOperations.OFNumber 
+                OrganicFOperations.PFerti, SoilTillageOperations.STNumber, SoilTillageOperations.DepthResLow, OrganicFOperations.OFNumber,
+                OrganicFOperations.idFertOrga 
                 FROM ((SoilTillageOperations INNER JOIN CropManagement ON SoilTillageOperations.SoilTillPolicyCode = CropManagement.SoilTillPolicyCode)
                 INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt) INNER JOIN (ListResidues INNER JOIN OrganicFOperations ON 
                 ListResidues.TypeResidues = OrganicFOperations.TypeResidues) ON CropManagement.OFertiPolicyCode = OrganicFOperations.OFertiPolicyCode
@@ -902,9 +924,15 @@ def writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Co
     fileContent += "*RESIDUES AND ORGANIC FERTILIZER\n"
     fileContent += siteColumnsHeader + "\n"
     for i in range(dataTable.shape[0]):
-        rw = DT[DT["Champ"] == "LNRES"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_residues["R"].format(float(Dv))
+        operation = dataTable["idFertOrga"].values[i]
+
+        def per_operation(champ):
+            return operation_parameter(
+                parameter_resolver, operation, RESIDUE_TABLE, champ,
+                DT[DT["Champ"] == champ]["dv"].values[0],
+            )
+
+        fileContent += v_fmt_residues["R"].format(float(per_operation("LNRES")))
         ifert = int(dataTable["sowingdate"].values[i] + dataTable["Dferti"].values[i])
         if dataTable["Dferti"].values[i] == 0: ifert += 1
         fileContent += v_fmt_residues["RDATE"].format(format_dssat_yyddd(dataTable["StartYear"].values[i], ifert))
@@ -920,21 +948,21 @@ def writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Co
         fileContent += v_fmt_residues["RAMT"].format(dataTable["Qmanure"].values[i])
         fileContent += v_fmt_residues["RESN"].format(round(100 * dataTable["NFerti"].values[i], 2))
         fileContent += v_fmt_residues["RESP"].format(round(100 * dataTable["PFerti"].values[i], 2))
-        rw = DT[DT["Champ"] == "RESK"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_residues["RESK"].format(float(Dv))
-        rw = DT[DT["Champ"] == "RINP"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_residues["RINP"].format(float(Dv))
+        fileContent += v_fmt_residues["RESK"].format(
+            float(per_operation("RESK"))
+        )
+        fileContent += v_fmt_residues["RINP"].format(
+            float(per_operation("RINP"))
+        )
         if dataTable["In_OnManure"].values[i] == 0:
             fileContent += v_fmt_residues["RDEP"].format(0.0)
         else: fileContent += v_fmt_residues["RDEP"].format(dataTable["DepthResLow"].values[i])
-        rw = DT[DT["Champ"] == "RMET"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_residues["RMET"].format(Dv.strip())
-        rw = DT[DT["Champ"] == "RENAME"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_residues["RENAME"].format(Dv.strip()) + "\n"
+        fileContent += v_fmt_residues["RMET"].format(
+            str(per_operation("RMET")).strip()
+        )
+        fileContent += v_fmt_residues["RENAME"].format(
+            str(per_operation("RENAME")).strip()
+        ) + "\n"
     return fileContent
 
 
@@ -973,11 +1001,19 @@ def writeBlockChemicalApplication(dssat_tableName, dssat_tableId, modelDictionar
     return fileContent
  
 
-def writeBlockTillageRotation(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection):
+def writeBlockTillageRotation(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection, parameter_resolver=None):
+    """The tillage passes, one line per operation.
+
+    TIMPL and TDEP -- the implement and the depth it works to -- are the
+    operation's own, so they are read per IdTillOp from
+    OperationParameterOverrides. The date comes from
+    SoilTillageOperations.DSTill, as data.
+    """
     fileContent = ""
     dssat_queryRead = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource], [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
-    fetchAllQuery = """SELECT SimUnitList.idsim, SimUnitList.StartYear, CropManagement.sowingdate, OrganicFOperations.Qmanure, OrganicFOperations.Dferti, OrganicFOperations.NFerti, OrganicFOperations.PFerti, SoilTillageOperations.STNumber, SoilTillageOperations.DStill, SoilTillageOperations.DepthResLow
+    fetchAllQuery = """SELECT SimUnitList.idsim, SimUnitList.StartYear, CropManagement.sowingdate, OrganicFOperations.Qmanure, OrganicFOperations.Dferti, OrganicFOperations.NFerti, OrganicFOperations.PFerti, SoilTillageOperations.STNumber, SoilTillageOperations.DStill, SoilTillageOperations.DepthResLow,
+                SoilTillageOperations.IdTillOp
                 FROM SoilTillageOperations INNER JOIN ((OrganicFertilizationPolicy INNER JOIN (CropManagement INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt) 
                 ON OrganicFertilizationPolicy.OFertiPolicyCode = CropManagement.OFertiPolicyCode) INNER JOIN OrganicFOperations ON OrganicFertilizationPolicy.OFertiPolicyCode = 
                 OrganicFOperations.OFertiPolicyCode) ON SoilTillageOperations.SoilTillPolicyCode = CropManagement.SoilTillPolicyCode Where Idsim ='%s';"""%(idSim)
@@ -986,9 +1022,15 @@ def writeBlockTillageRotation(dssat_tableName, idSim, modelDictionary_Connection
     fileContent += "@T TDATE TIMPL  TDEP TNAME\n"
     dataTable = pd.read_sql_query(fetchAllQuery, master_input_connection)
     for i in range(dataTable.shape[0]):
-        rw = DT[DT["Champ"] == "LNTIL"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_tillage["T"].format(float(Dv))
+        operation = dataTable["IdTillOp"].values[i]
+
+        def per_operation(champ):
+            return operation_parameter(
+                parameter_resolver, operation, TILLAGE_TABLE, champ,
+                DT[DT["Champ"] == champ]["dv"].values[0],
+            )
+
+        fileContent += v_fmt_tillage["T"].format(float(per_operation("LNTIL")))
         ifert = int(dataTable["sowingdate"].values[i] + dataTable["DSTill"].values[i])
         if dataTable["StartYear"].values[i] % 4 == 0:
             Bissext = 1
@@ -998,15 +1040,15 @@ def writeBlockTillageRotation(dssat_tableName, idSim, modelDictionary_Connection
             fileContent += v_fmt_tillage["TDATE"].format(str(dataTable["StartYear"].values[i] + 1)[2:4] + str(ifert - 365 - Bissext).rjust(3, "0"))
         else:
             fileContent += v_fmt_tillage["TDATE"].format(str(dataTable["StartYear"].values[i])[2:4] + str(ifert).rjust(3, "0"))
-        rw = DT[DT["Champ"] == "TIMPL"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_tillage["TIMPL"].format(Dv.strip())
-        rw = DT[DT["Champ"] == "TDEP"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_tillage["TDEP"].format(float(Dv))
-        rw = DT[DT["Champ"] == "TNAME"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_tillage["TNAME"].format(Dv.strip()) + "\n"
+        fileContent += v_fmt_tillage["TIMPL"].format(
+            str(per_operation("TIMPL")).strip()
+        )
+        fileContent += v_fmt_tillage["TDEP"].format(
+            float(per_operation("TDEP"))
+        )
+        fileContent += v_fmt_tillage["TNAME"].format(
+            str(per_operation("TNAME")).strip()
+        ) + "\n"
     return fileContent
 
 
@@ -1355,18 +1397,35 @@ simulation_overrides = crop_season_overrides
 #: are not resolved per crop-season: an irrigation belongs to one operation
 #: and the initial conditions to one ``idIni``.
 IRRIGATION_DATA_TABLE = "dssat_x_irrigation_water_data"
+FERTILIZER_TABLE = "dssat_x_fertilizer"
+RESIDUE_TABLE = "dssat_x_residues"
+TILLAGE_TABLE = "dssat_x_tillage"
 INITIAL_CONDITION_TABLE = "dssat_x_initial_condition"
+
+#: The four operation families, each with the id its table carries. An
+#: OperationParameterOverrides row names one of these as its TargetTable,
+#: and the id is read against the MasterInput table beside it.
+OPERATION_FAMILIES = (
+    (IRRIGATION_DATA_TABLE, "IrrigationFOperations", "idIrrigation",
+     "IrrigationPolicyCode", "IrrigationPolicyCode"),
+    (FERTILIZER_TABLE, "InorganicFOperations", "idFertInorg",
+     "InorgFertiPolicyCode", "InoFertiPolicyCode"),
+    (RESIDUE_TABLE, "OrganicFOperations", "idFertOrga",
+     "OFertiPolicyCode", "OFertiPolicyCode"),
+    (TILLAGE_TABLE, "SoilTillageOperations", "IdTillOp",
+     "SoilTillPolicyCode", "SoilTillPolicyCode"),
+)
 
 #: The operations of the managements of a chunk, so their ids can be
 #: prefetched in the parent. One irrigation of thirty is a row of its own in
-#: OperationParameterOverrides, keyed by idIrrigation.
-_IRRIGATION_IDS = """
-    SELECT DISTINCT IrrigationFOperations.idIrrigation
-    FROM IrrigationFOperations
+#: OperationParameterOverrides, keyed by idIrrigation, and the same holds
+#: for a fertiliser application, a residue application and a tillage pass.
+_OPERATION_IDS = """
+    SELECT DISTINCT {table}.{id_column}
+    FROM {table}
     JOIN CropManagement
-         ON CropManagement.IrrigationPolicyCode
-            = IrrigationFOperations.IrrigationPolicyCode
-    WHERE CropManagement.idMangt IN ({marks})
+         ON CropManagement.{management_column} = {table}.{policy_column}
+    WHERE CropManagement.idMangt IN ({{marks}})
 """
 
 _INITIAL_CONDITION_IDS = """
@@ -1426,13 +1485,23 @@ def prefetch_operation_levels(
     if parameter_resolver is None:
         return
     if _has_any_row(master_input_connection, "OperationParameterOverrides"):
-        parameter_resolver.prefetch_operation(
-            "dssat",
-            [IRRIGATION_DATA_TABLE],
-            _ids_for_managements(
-                master_input_connection, _IRRIGATION_IDS, management_ids
-            ),
-        )
+        for (
+            target_table, table, id_column, policy_column, management_column
+        ) in OPERATION_FAMILIES:
+            parameter_resolver.prefetch_operation(
+                "dssat",
+                [target_table],
+                _ids_for_managements(
+                    master_input_connection,
+                    _OPERATION_IDS.format(
+                        table=table,
+                        id_column=id_column,
+                        policy_column=policy_column,
+                        management_column=management_column,
+                    ),
+                    management_ids,
+                ),
+            )
     if _has_any_row(
         master_input_connection, "InitialConditionsParameterOverrides"
     ):
@@ -1990,12 +2059,12 @@ class DssatXConverter(Converter):
         dssat_tableName = "dssat_x_fertilizer"
         if rows[0]["InoFertiPolicyCode"] == "0":
             fileContent += "\n"
-        else: fileContent += writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection, Dv_ferti)
+        else: fileContent += writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection, Dv_ferti, parameter_resolver)
         
         # Residues and organic fertilizer
         dssat_tableName = "dssat_x_residues"
         dssat_tableId = "dssat_x_exp_id"
-        fileContent += writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Connection, master_input_connection)
+        fileContent += writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Connection, master_input_connection, parameter_resolver)
         
         # CHEMICAL APPLICATIONS    No Chemical Application in the database
         dssat_tableName = "dssat_x_chemical_application"
@@ -2005,7 +2074,7 @@ class DssatXConverter(Converter):
         # TILLAGE AND ROTATIONS
         dssat_tableName = "dssat_x_tillage"
         dssat_tableId = "dssat_x_exp_id"
-        fileContent += writeBlockTillageRotation(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection)
+        fileContent += writeBlockTillageRotation(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection, parameter_resolver)
         
         # ENVIRONMENT MODIFICATIONS            # No environment modification in the database
         dssat_tableName = "dssat_x_environment"

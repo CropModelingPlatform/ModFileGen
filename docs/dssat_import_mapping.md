@@ -385,8 +385,8 @@ routing problem:
 | `SADM`, `SAOC`, `SANI`, `SAPHW`, `SAPX`, `SAKE` | soil analysis | `SoilParameterOverrides` | `dssat_x_soil_analysis_data` | `NumLayer = 1..n` |
 | `WNDHT`, `REFHT` | weather header | `PointParameterOverrides` | `dssat_weather_site` | point |
 | `PCR`, `ICDAT`, `ICRES`, `ICREN`, `ICRIP`, `ICRID` | initial conditions | extension of `InitialConditions` | — | `idIni` |
-| `IROP` | irrigation, per application | `OperationParameterOverrides` | `dssat_x_irrigation_water_data` | `idIrrigation` |
-| `FMCD`, `FACD`, `FDEP` | fertilisers, per application | `OperationParameterOverrides` | `dssat_x_fertilizer` | `idFertInorg` |
+| `IROP` | irrigation, per application | `OperationParameterOverrides` | `dssat_x_irrigation_water_data` | `idIrrigation` — **done** |
+| `FMCD`, `FACD`, `FDEP` | fertilisers, per application | `OperationParameterOverrides` | `dssat_x_fertilizer` | `idFertInorg` — **done** |
 
 Two of these deserve a note.
 
@@ -493,10 +493,12 @@ difference would be ours.
    `NumLayer`: the per-layer initial values are real columns already, in
    `InitialConditionsLayers`, so the gap was only at the profile level.
 3. ~~**Add `OperationParameterOverrides`**~~ -- done, keyed by the
-   operation's own identity, and wired: `IRRCOD` is read per
-   `idIrrigation` and every field of `dssat_x_initial_condition` per
-   `idIni`. `prefetch_operation_levels` runs in the parent at both call
-   sites and costs nothing while the tables are empty.
+   operation's own identity, and wired for all four families: `IRRCOD` per
+   `idIrrigation`, `IFTYPE`/`FERCOD`/`DFERT` per `idFertInorg`,
+   `RINP`/`RMET`/`RESK` per `idFertOrga`, `TIMPL`/`TDEP` per `IdTillOp`,
+   plus every field of `dssat_x_initial_condition` per `idIni`.
+   `prefetch_operation_levels` runs in the parent at both call sites and
+   costs nothing while the tables are empty.
 4. **Write the import** for one experiment, storing only what differs from
    the dictionary defaults.
 5. **Compare the two runs' output variables**, not their input files.

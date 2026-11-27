@@ -117,6 +117,28 @@ and linked to an issue or pull request when one exists.
   timing is unchanged (0.62-0.63 s over three repeats each). With rows, the
   X file shows `PCR = WH`, `ICRES = 2500` and `IR002 IR004 IR002` on the
   three irrigations, and the yields move.
+- [x] The other three operation families read the level too.
+  `writeBlockFertilizer` reads `IFTYPE`, `FERCOD` and `DFERT` per
+  `idFertInorg` -- the material, the placement and the depth of one
+  application, which is `FMCD`, `FACD` and `FDEP` in the file.
+  `writeBlockResidues` reads `LNRES`, `RESK`, `RINP`, `RMET` and `RENAME`
+  per `idFertOrga`; `RCOD`, `RAMT`, `RESN`, `RESP` and `RDEP` stay data.
+  `writeBlockTillageRotation` reads `LNTIL`, `TIMPL`, `TDEP` and `TNAME`
+  per `IdTillOp`.
+
+  `OPERATION_FAMILIES` now lists the four families with the id and the
+  policy columns each one joins on, and `prefetch_operation_levels` loops
+  over it, so adding a family is one tuple rather than another query.
+
+  Verified on a real run: `SCN_fert_min` declares two applications and the
+  second alone comes out `FE005` at 15 cm; the second of two residue
+  applications alone is 50 % incorporated; the tillage depth follows
+  `IdTillOp`. With the tables empty the results are identical and the
+  timing unchanged (0.622-0.634 s, three repeats).
+
+  Careful with a test here: the dictionary default for `TDEP` is already
+  25, so an override of 25 proves nothing. The first version of that test
+  passed while asserting the opposite of what it meant.
 - [x] DSSAT's weather writer honours `PointParameterOverrides`. STICS v11's
   station writer had from the start, DSSAT's did not, so the same database
   described two different stations to the two models. `WNDHT` is why it

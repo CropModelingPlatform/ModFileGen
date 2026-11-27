@@ -461,3 +461,176 @@ def test_the_initial_conditions_are_unchanged_without_an_override(
         ) == initial_conditions_line(dictionary, one_season, None)
     finally:
         dictionary.close()
+
+
+# --- the other three operation families ------------------------------------
+#
+# An irrigation was the first family wired. A fertiliser application, a
+# residue application and a tillage pass have the same shape: the policy is
+# named from CropManagement and the operation is that policy plus its
+# number, so the operation's own id keys the override.
+
+FERTILISED = "FERT_MIN_ORG"
+FERTILISED_SIM = "5.925_6.025_2001_FERT_MIN_ORG_2"
+
+
+@pytest.fixture
+def fertilised(masterinput_copy):
+    connection = sqlite3.connect(str(masterinput_copy))
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+def prefetched_for(master, dictionary, management):
+    resolver = ParameterResolver(dictionary, master)
+    dssatxconverter.prefetch_operation_levels(resolver, master, [management])
+    return resolver
+
+
+def written_lines(block):
+    return [
+        line for line in block.splitlines()
+        if line.strip() and not line.startswith(("@", "*"))
+    ]
+
+
+def test_every_operation_family_is_prefetched(fertilised, modelsdictionary_db):
+    """One row per family, each reaching its own operation. A family left
+    out of OPERATION_FAMILIES would silently never be prefetched, and the
+    writer's has_..._override would answer False for ever."""
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        rows = {
+            dssatxconverter.FERTILIZER_TABLE: ("1.2", "IFTYPE", "FE005"),
+            dssatxconverter.RESIDUE_TABLE: ("2.2", "RINP", "50"),
+            dssatxconverter.TILLAGE_TABLE: ("0", "TDEP", "25"),
+            IRRIGATION_TABLE: ("IRR_ROT_TEST_1", "IRRCOD", "IR004"),
+        }
+        for table, (operation, parameter, value) in rows.items():
+            override_an_operation(
+                fertilised, operation, table, parameter, value
+            )
+        resolver = ParameterResolver(dictionary, fertilised)
+        dssatxconverter.prefetch_operation_levels(
+            resolver, fertilised, [FERTILISED, ROTATION]
+        )
+
+        for table, (operation, parameter, _) in rows.items():
+            assert resolver.has_operation_override(
+                "dssat", table, parameter, operation
+            ), table
+    finally:
+        dictionary.close()
+
+
+def test_one_fertiliser_application_of_two_changes_material(
+    fertilised, modelsdictionary_db
+):
+    """SCN_fert_min declares two applications, 1.1 and 1.2. Urea broadcast
+    once and something else banded the next time is two lines, not one
+    policy."""
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        for parameter, value in [("IFTYPE", "FE005"), ("DFERT", "15")]:
+            override_an_operation(
+                fertilised, "1.2", dssatxconverter.FERTILIZER_TABLE,
+                parameter, value,
+            )
+        block = dssatxconverter.writeBlockFertilizer(
+            dssatxconverter.FERTILIZER_TABLE, FERTILISED_SIM, dictionary,
+            fertilised, "R",
+            prefetched_for(fertilised, dictionary, FERTILISED),
+        )
+        lines = written_lines(block)
+
+        assert len(lines) == 2
+        assert lines[0].split()[2] != "FE005"
+        assert lines[1].split()[2] == "FE005"
+        assert float(lines[1].split()[4]) == 15.0
+        assert float(lines[0].split()[4]) != 15.0
+    finally:
+        dictionary.close()
+
+
+def test_one_residue_application_of_two_is_half_incorporated(
+    fertilised, modelsdictionary_db
+):
+    """RINP is how much of the residue went in, which is the operation's
+    own, not the policy's."""
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        override_an_operation(
+            fertilised, "2.2", dssatxconverter.RESIDUE_TABLE, "RINP", "50"
+        )
+        block = dssatxconverter.writeBlockResidues(
+            dssatxconverter.RESIDUE_TABLE, FERTILISED_SIM, "dssat_x_exp_id",
+            dictionary, fertilised,
+            prefetched_for(fertilised, dictionary, FERTILISED),
+        )
+        lines = written_lines(block)
+
+        assert len(lines) == 2
+        assert [float(line.split()[7]) for line in lines] == [100.0, 50.0]
+    finally:
+        dictionary.close()
+
+
+def test_a_tillage_pass_can_work_to_another_depth(
+    fertilised, modelsdictionary_db
+):
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        before = written_lines(dssatxconverter.writeBlockTillageRotation(
+            dssatxconverter.TILLAGE_TABLE, FERTILISED_SIM, dictionary,
+            fertilised,
+        ))
+        override_an_operation(
+            fertilised, "0", dssatxconverter.TILLAGE_TABLE, "TDEP", "40"
+        )
+        after = written_lines(dssatxconverter.writeBlockTillageRotation(
+            dssatxconverter.TILLAGE_TABLE, FERTILISED_SIM, dictionary,
+            fertilised,
+            prefetched_for(fertilised, dictionary, FERTILISED),
+        ))
+
+        assert before and float(before[0].split()[3]) != 40.0
+        assert all(float(line.split()[3]) == 40.0 for line in after)
+    finally:
+        dictionary.close()
+
+
+@pytest.mark.parametrize(
+    "writer, arguments",
+    [
+        ("writeBlockFertilizer", ("FERTILIZER_TABLE", "R")),
+        ("writeBlockResidues", ("RESIDUE_TABLE", "dssat_x_exp_id")),
+        ("writeBlockTillageRotation", ("TILLAGE_TABLE", None)),
+    ],
+)
+def test_no_override_leaves_each_block_as_it_was(
+    fertilised, modelsdictionary_db, writer, arguments
+):
+    """A prefetched resolver with no rows writes what no resolver writes."""
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        table = getattr(dssatxconverter, arguments[0])
+        resolver = prefetched_for(fertilised, dictionary, FERTILISED)
+        if writer == "writeBlockFertilizer":
+            call = lambda r: dssatxconverter.writeBlockFertilizer(
+                table, FERTILISED_SIM, dictionary, fertilised, "R", r
+            )
+        elif writer == "writeBlockResidues":
+            call = lambda r: dssatxconverter.writeBlockResidues(
+                table, FERTILISED_SIM, "dssat_x_exp_id", dictionary,
+                fertilised, r
+            )
+        else:
+            call = lambda r: dssatxconverter.writeBlockTillageRotation(
+                table, FERTILISED_SIM, dictionary, fertilised, r
+            )
+
+        assert call(resolver) == call(None)
+    finally:
+        dictionary.close()

@@ -159,9 +159,13 @@ own, for `NumLayer`, and the crop-season level for
 the dictionary defaults rather than raising, which the `missing_table_message`
 check gives each level for free.
 
-Both are wired into the DSSAT export: `IRRCOD` per `idIrrigation` in
-`writeBlockIrrigationWaterData`, and every field of
-`dssat_x_initial_condition` per `idIni` in `writeBlockInitialCondition`.
+Both are wired into the DSSAT export. The operation level covers the four
+families, listed in `OPERATION_FAMILIES` with the id column and the policy
+columns each joins on: `IRRCOD` per `idIrrigation`, `IFTYPE`/`FERCOD`/
+`DFERT` per `idFertInorg` (the file's `FMCD`, `FACD`, `FDEP`),
+`RINP`/`RMET`/`RESK` per `idFertOrga`, `TIMPL`/`TDEP` per `IdTillOp`.
+Adding a family is one tuple in that list. The initial-conditions level
+covers every field of `dssat_x_initial_condition` per `idIni`.
 `prefetch_operation_levels` derives the ids with SQL from a chunk's
 managements and runs in the parent at both call sites. It returns
 immediately while the override tables are empty, and each writer asks
@@ -209,9 +213,8 @@ DSSAT, for all five `SIMULATION CONTROLS` sub-blocks, listed in
 and `PLTPOP`/`PPOE`. Every other DSSAT writer still takes
 `DT[DT["Champ"] == name]["dv"].values[0]` straight from the dictionary, so
 an override it does not know about is inert. The operation level is wired
-for the irrigations and the initial-conditions level for its whole table;
-the fertiliser, residue and tillage operations are not, and are the next
-ones an import needs.
+for all four families -- irrigation, inorganic fertiliser, organic residue,
+tillage -- and the initial-conditions level for its whole table.
 
 **`crop_season_overrides` returns only the parameters a row actually
 names**, decided by `has_management_override`, not the dictionary defaults
