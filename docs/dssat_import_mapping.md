@@ -355,15 +355,15 @@ fixture. An import would supply it from the data instead of a default.
 ## Where the missing fields go: the override tables
 
 `MasterInput` does not need a column per model parameter, and it should not
-get one. It already carries three generic override tables; two more places
-are needed, for the initial conditions and for a single operation:
+get one. It now carries five generic override tables, the last two added by
+`migrations/20261127_add_operation_and_initial_conditions_overrides.sql`:
 
 | table | key | what it qualifies |
 |---|---|---|
 | `SoilParameterOverrides` | `IdSoil, Model, TargetTable, Parameter, NumLayer` | a soil, whole profile (`NumLayer = 0`) or one layer (`1..n`) |
 | `CropManagementParameterOverrides` | `idMangt, SeasonOrder, PlantOrder, Model, TargetTable, Parameter` | one crop-season of one management |
 | `PointParameterOverrides` | `idPoint, Model, TargetTable, Parameter` | a point, so a weather station |
-| an extension of `InitialConditions` | `idIni` | one set of initial conditions |
+| `InitialConditionsParameterOverrides` | `idIni, Model, TargetTable, Parameter` | one set of initial conditions |
 | `OperationParameterOverrides` | `idOperation, Model, TargetTable, Parameter` | one irrigation, fertiliser, residue or tillage operation |
 
 **The rule that makes this work: store a value only when it differs from the
@@ -402,7 +402,7 @@ weather file into `PointParameterOverrides`, it would come from the data
 instead of a default — and both models would read the same number, which is
 the point of the database.
 
-### Per-operation values: a fifth override table
+### Per-operation values: the fifth override table
 
 A value belonging to **one operation** -- `IROP`, the method of each of the
 thirty irrigations, or `FMCD`, `FACD` and `FDEP`, the material, method and
@@ -418,7 +418,7 @@ way, because an operation has an identity:
 
 The strategy is named from `CropManagement` -- `IrrigationPolicyCode` and
 its siblings -- and an operation is that strategy plus its number. So a
-fifth table follows the shape of the other four:
+fifth table follows the shape of the other four, and exists:
 
 ```
 OperationParameterOverrides(
@@ -427,9 +427,19 @@ OperationParameterOverrides(
     TargetTable TEXT NOT NULL,   -- which also says the family: _irrigation_water_data,
     Parameter   TEXT NOT NULL,   -- _fertilizer, _residues, _tillage
     Value       TEXT NOT NULL,
-    PRIMARY KEY (idOperation, Model, TargetTable, Parameter)
+    PRIMARY KEY (Model, TargetTable, Parameter, idOperation)
 )
 ```
+
+It has **no foreign key**, because the reference is polymorphic: the id is
+to be read against whichever operation table the `TargetTable` names. Ids
+need only be unique inside their family. The resolver reaches it through
+`prefetch_operation` / `resolve_operation` / `has_operation_override`, which
+is the same trio the point level has -- the three levels keyed by a single
+id now share one loader, `SINGLE_ID_LEVELS` in `parameter_resolver.py`.
+
+The irrigation method is the Champ `IRRCOD`, which the file writes as
+`IROP`. As everywhere, **the override names the Champ**.
 
 `FE027` for the first application and `FE005` for the second is two rows,
 and the thirty `IR004` are thirty rows -- or none, when they equal the
@@ -477,10 +487,15 @@ difference would be ours.
    not yet covered, the soil site and layer tables, and the weather site.
    Each is a `TargetTable` added to the overridable set plus a prefetch in
    the parent.
-2. **Extend `InitialConditions`** for the previous crop, the measurement
-   date and the initial residues.
-3. **Add `OperationParameterOverrides`**, keyed by the operation's own
-   identity, for the per-application values.
+2. ~~**Extend `InitialConditions`**~~ -- done:
+   `InitialConditionsParameterOverrides`, keyed by `idIni`, carries
+   `PRCROP`, `IDAYIC`, `ICRES`, `ICREN`, `ICRIP` and `ICRID`. It has no
+   `NumLayer`: the per-layer initial values are real columns already, in
+   `InitialConditionsLayers`, so the gap was only at the profile level.
+3. ~~**Add `OperationParameterOverrides`**~~ -- done, keyed by the
+   operation's own identity. The resolver reads both; **no DSSAT writer
+   reads them yet**, which is the next step before the import can be
+   compared.
 4. **Write the import** for one experiment, storing only what differs from
    the dictionary defaults.
 5. **Compare the two runs' output variables**, not their input files.

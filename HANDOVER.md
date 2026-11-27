@@ -138,8 +138,30 @@ build:
 | `SoilParameterOverrides` | `IdSoil, Model, TargetTable, Parameter, NumLayer` | a soil, whole profile (`NumLayer = 0`) or one layer (`1..n`) |
 | `CropManagementParameterOverrides` | `idMangt, SeasonOrder, PlantOrder, Model, TargetTable, Parameter` | one crop-season |
 | `PointParameterOverrides` | `idPoint, Model, TargetTable, Parameter` | a point, so a weather station |
-| an extension of `InitialConditions` | `idIni` | one set of initial conditions |
-| `OperationParameterOverrides`, agreed and to build | `idOperation, Model, TargetTable, Parameter` | one irrigation, fertiliser, residue or tillage operation |
+| `InitialConditionsParameterOverrides` | `idIni, Model, TargetTable, Parameter` | one set of initial conditions |
+| `OperationParameterOverrides` | `idOperation, Model, TargetTable, Parameter` | one irrigation, fertiliser, residue or tillage operation |
+
+All five exist. The last two were added together by
+`migrations/20261127_add_operation_and_initial_conditions_overrides.sql`:
+`OperationParameterOverrides` has **no foreign key**, because the reference
+is polymorphic -- the id belongs to whichever operation table `TargetTable`
+names, and ids need only be unique inside their family.
+`InitialConditionsParameterOverrides` has **no `NumLayer`**, because the
+per-layer initial values are real columns already, in
+`InitialConditionsLayers`; the gap was only at the profile level, the six
+fields `PRCROP`, `IDAYIC`, `ICRES`, `ICREN`, `ICRIP`, `ICRID`.
+
+Three levels are keyed by a single id -- point, operation, initial
+conditions -- and now share one loader: `SINGLE_ID_LEVELS` and the
+`_single_id_*` methods in `parameter_resolver.py`. The soil level keeps its
+own, for `NumLayer`, and the crop-season level for
+`(SeasonOrder, PlantOrder)`. A database older than a migration resolves to
+the dictionary defaults rather than raising, which the `missing_table_message`
+check gives each level for free.
+
+**No writer reads the two new levels yet.** The resolver serves them and the
+fixture ships them empty, so nothing changed -- a real DSSAT v4.8 successive
+run on the migrated fixture gives results identical to the one before it.
 
 **An override names the `ModelsDictionary` `Champ`, never the name the
 model's own file uses.** The row spacing is `ROWSPC` and the file writes it
@@ -176,8 +198,9 @@ DSSAT, for all five `SIMULATION CONTROLS` sub-blocks, listed in
 `dssat_x_planting_detail`, which carries `ROWSPC`/`PLRS`, `SDEPHT`/`PLDP`
 and `PLTPOP`/`PPOE`. Every other DSSAT writer still takes
 `DT[DT["Champ"] == name]["dv"].values[0]` straight from the dictionary, so
-an override it does not know about is inert. The operation level has
-nothing, because the table is not built yet.
+an override it does not know about is inert. The operation and
+initial-conditions levels have nothing in any writer yet, though their
+tables and their resolver methods exist.
 
 **`crop_season_overrides` returns only the parameters a row actually
 names**, decided by `has_management_override`, not the dictionary defaults

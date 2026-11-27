@@ -67,10 +67,40 @@ and linked to an issue or pull request when one exists.
   `(idOperation, Model, TargetTable, Parameter)`. A column on the operation
   table would put a DSSAT material code in a model-neutral table, which is
   what the override tables exist to avoid.
-- [ ] Add `OperationParameterOverrides`, keyed by
-  `(idOperation, Model, TargetTable, Parameter)` where `idOperation` is the
-  operation row's own key, so a value belonging to one irrigation,
-  fertiliser, residue or tillage operation has a home.
+- [x] The two remaining override levels exist, added together in
+  `migrations/20261127_add_operation_and_initial_conditions_overrides.sql`:
+
+  `OperationParameterOverrides (Model, TargetTable, Parameter, idOperation)`,
+  where `idOperation` is the operation row's own key -- `idIrrigation`,
+  `idFertInorg`, `idFertOrga`, `IdTillOp`. No foreign key: the reference is
+  polymorphic, and `TargetTable` says which family the id is to be read
+  against.
+
+  `InitialConditionsParameterOverrides (Model, TargetTable, Parameter,
+  idIni)` for the six fields of `*INITIAL CONDITIONS` that have no column --
+  `PRCROP`, `IDAYIC`, `ICRES`, `ICREN`, `ICRIP`, `ICRID`, which the file
+  writes as `PCR` and `ICDAT` and their own names. No `NumLayer`: the
+  per-layer initial values are real columns already, in
+  `InitialConditionsLayers`.
+
+  Both levels are keyed by a single id, like the point level, so the three
+  now share one loader -- `SINGLE_ID_LEVELS` and the `_single_id_*` methods
+  in `parameter_resolver.py`. A database older than the migration resolves
+  to the dictionary defaults instead of raising.
+
+  Verified: the suite is 627 passed, and a real DSSAT v4.8 successive run on
+  the migrated fixture gives results identical to the run before it, column
+  by column. The selftest digests were regenerated with
+  `modfilegen.selftest.write_reference`.
+- [ ] **No writer reads the two new levels yet.** The resolver serves them
+  and the fixture ships them empty, so nothing changes until
+  `writeBlockIrrigationWaterData` asks for `IRRCOD` per `idIrrigation` and
+  the initial-conditions writer asks for the six Champs per `idIni`. Each is
+  a `prefetch_operation` / `prefetch_initial_conditions` call **in the
+  parent process** plus a `dictionary_or_override` lookup in the writer.
+  This blocks the comparison step of the import: an import writing
+  overrides the export ignores would compare as a difference, and the
+  difference would be ours.
 - [x] DSSAT's weather writer honours `PointParameterOverrides`. STICS v11's
   station writer had from the start, DSSAT's did not, so the same database
   described two different stations to the two models. `WNDHT` is why it

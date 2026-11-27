@@ -4,6 +4,43 @@ from typing import Any, Iterable, Optional
 import sqlite3
 
 @dataclass(frozen=True)
+class SingleIdLevel:
+    """An override level qualified by one identifier.
+
+    Three levels have this shape -- a point, a cultural operation, a set of
+    initial conditions -- and differ only in the table they live in and the
+    column that names the thing. The soil level has NumLayer and the
+    crop-season level has (SeasonOrder, PlantOrder), so they keep their own
+    loaders.
+    """
+
+    name: str
+    table: str
+    id_column: str
+
+    @property
+    def missing_table_message(self):
+        return f"no such table: {self.table.casefold()}"
+
+
+#: The levels :class:`ParameterResolver` serves through the shared loader.
+SINGLE_ID_LEVELS = {
+    level.name: level
+    for level in (
+        SingleIdLevel("point", "PointParameterOverrides", "idPoint"),
+        SingleIdLevel(
+            "operation", "OperationParameterOverrides", "idOperation"
+        ),
+        SingleIdLevel(
+            "initial_conditions",
+            "InitialConditionsParameterOverrides",
+            "idIni",
+        ),
+    )
+}
+
+
+@dataclass(frozen=True)
 class ParameterDefinition:
     name: str
     value_type: Optional[str]
@@ -28,9 +65,18 @@ class ParameterResolver:
         self._management_overrides = {}
         self._management_resolved = {}
         self._prefetched_managements = set()
-        self._point_overrides = {}
-        self._point_resolved = {}
-        self._prefetched_points = set()
+        self._single_id_overrides = {
+            name: {} for name in SINGLE_ID_LEVELS
+        }
+        self._single_id_resolved = {
+            name: {} for name in SINGLE_ID_LEVELS
+        }
+        self._prefetched_single_ids = {
+            name: set() for name in SINGLE_ID_LEVELS
+        }
+        self._point_overrides = self._single_id_overrides["point"]
+        self._point_resolved = self._single_id_resolved["point"]
+        self._prefetched_points = self._prefetched_single_ids["point"]
         
     @staticmethod
     def _normalize(value):
@@ -423,90 +469,178 @@ class ParameterResolver:
             key, {}
         )
 
-    def _load_point_overrides(self, model, target_tables, point_ids):
+    def _load_single_id_overrides(self, level, model, target_tables, ids):
         tables = tuple(sorted(target_tables))
-        points = tuple(sorted(point_ids))
-        for offset in range(0, len(points), 500):
-            batch = points[offset:offset + 500]
+        identifiers = tuple(sorted(ids))
+        overrides = self._single_id_overrides[level.name]
+        for offset in range(0, len(identifiers), 500):
+            batch = identifiers[offset:offset + 500]
             query = f"""
-                SELECT idPoint, TargetTable, Parameter, Value
-                FROM PointParameterOverrides
+                SELECT {level.id_column}, TargetTable, Parameter, Value
+                FROM {level.table}
                 WHERE lower(Model) = ?
                   AND lower(TargetTable) IN ({self._placeholders(tables)})
-                  AND lower(idPoint) IN ({self._placeholders(batch)})
+                  AND lower({level.id_column}) IN ({self._placeholders(batch)})
             """
             try:
                 rows = self._master_input.execute(
                     query, (model, *tables, *batch)
                 ).fetchall()
             except sqlite3.OperationalError as exc:
-                if "no such table: pointparameteroverrides" not in (
-                    str(exc).casefold()
-                ):
+                # A database older than the migration that adds the table
+                # simply has no overrides at this level.
+                if level.missing_table_message not in str(exc).casefold():
                     raise
                 return
-            for point_id, target_table, parameter, raw_value in rows:
+            for identifier, target_table, parameter, raw_value in rows:
                 table_key = self._normalize(target_table)
                 parameter_key = self._normalize(parameter)
                 definition = self._definition_of(
                     model, table_key, parameter_key, target_table, parameter
                 )
-                key = (model, table_key, self._normalize(point_id))
-                self._point_overrides.setdefault(key, {})[
+                key = (model, table_key, self._normalize(identifier))
+                overrides.setdefault(key, {})[
                     parameter_key
                 ] = self._convert_value(raw_value, definition)
 
-    def prefetch_point(
-        self, model: str, target_tables: Iterable[str],
-        point_ids: Iterable[str],
-    ):
-        """Preload model defaults and point-specific overrides."""
+    def _prefetch_single_id(self, level, model, target_tables, ids):
         model_key = self._normalize(model)
         table_keys = {
             self._normalize(target_table) for target_table in target_tables
         }
-        point_keys = {
-            self._normalize(point_id)
-            for point_id in point_ids
-            if point_id is not None
+        id_keys = {
+            self._normalize(identifier)
+            for identifier in ids
+            if identifier is not None
         }
         if not table_keys:
             return
 
         self._load_definitions(model_key, table_keys)
-        self._load_point_overrides(model_key, table_keys, point_keys)
+        self._load_single_id_overrides(level, model_key, table_keys, id_keys)
+        overrides = self._single_id_overrides[level.name]
+        resolved_cache = self._single_id_resolved[level.name]
+        prefetched = self._prefetched_single_ids[level.name]
         for table_key in table_keys:
             definitions = self._definitions.get((model_key, table_key), {})
             defaults = {
                 name: definition.default_value
                 for name, definition in definitions.items()
             }
-            for point_key in point_keys:
-                key = (model_key, table_key, point_key)
+            for id_key in id_keys:
+                key = (model_key, table_key, id_key)
                 resolved = defaults.copy()
-                resolved.update(self._point_overrides.get(key, {}))
-                self._point_resolved[key] = MappingProxyType(resolved)
-                self._prefetched_points.add(key)
+                resolved.update(overrides.get(key, {}))
+                resolved_cache[key] = MappingProxyType(resolved)
+                prefetched.add(key)
 
-    def resolve_point(self, model: str, target_table: str, point_id: str):
+    def _resolve_single_id(self, level, model, target_table, identifier):
         key = (
             self._normalize(model), self._normalize(target_table),
-            self._normalize(point_id),
+            self._normalize(identifier),
         )
         try:
-            return self._point_resolved[key]
+            return self._single_id_resolved[level.name][key]
         except KeyError as exc:
             raise RuntimeError(
                 "Parameters were not prefetched for "
                 f"model={model!r}, table={target_table!r}, "
-                f"idPoint={point_id!r}"
+                f"{level.id_column}={identifier!r}"
             ) from exc
+
+    def _has_single_id_override(
+        self, level, model, target_table, parameter, identifier
+    ):
+        key = (
+            self._normalize(model), self._normalize(target_table),
+            self._normalize(identifier),
+        )
+        return self._normalize(parameter) in (
+            self._single_id_overrides[level.name].get(key, {})
+        )
+
+    # --- the point level: a weather station ---------------------------------
+
+    def prefetch_point(
+        self, model: str, target_tables: Iterable[str],
+        point_ids: Iterable[str],
+    ):
+        """Preload model defaults and point-specific overrides."""
+        self._prefetch_single_id(
+            SINGLE_ID_LEVELS["point"], model, target_tables, point_ids
+        )
+
+    def resolve_point(self, model: str, target_table: str, point_id: str):
+        return self._resolve_single_id(
+            SINGLE_ID_LEVELS["point"], model, target_table, point_id
+        )
 
     def has_point_override(
         self, model: str, target_table: str, parameter: str, point_id: str
     ) -> bool:
-        key = (
-            self._normalize(model), self._normalize(target_table),
-            self._normalize(point_id),
+        return self._has_single_id_override(
+            SINGLE_ID_LEVELS["point"], model, target_table, parameter,
+            point_id,
         )
-        return self._normalize(parameter) in self._point_overrides.get(key, {})
+
+    # --- the operation level: one irrigation, fertiliser or tillage ---------
+
+    def prefetch_operation(
+        self, model: str, target_tables: Iterable[str],
+        operation_ids: Iterable[str],
+    ):
+        """Preload model defaults and per-operation overrides.
+
+        ``operation_ids`` are the ids the operation tables carry --
+        ``idIrrigation``, ``idFertInorg``, ``idFertOrga``, ``IdTillOp`` --
+        and ``target_tables`` says which family each row is about, since the
+        reference is polymorphic.
+        """
+        self._prefetch_single_id(
+            SINGLE_ID_LEVELS["operation"], model, target_tables, operation_ids
+        )
+
+    def resolve_operation(
+        self, model: str, target_table: str, operation_id: str
+    ):
+        return self._resolve_single_id(
+            SINGLE_ID_LEVELS["operation"], model, target_table, operation_id
+        )
+
+    def has_operation_override(
+        self, model: str, target_table: str, parameter: str,
+        operation_id: str,
+    ) -> bool:
+        return self._has_single_id_override(
+            SINGLE_ID_LEVELS["operation"], model, target_table, parameter,
+            operation_id,
+        )
+
+    # --- the initial-conditions level --------------------------------------
+
+    def prefetch_initial_conditions(
+        self, model: str, target_tables: Iterable[str],
+        ini_ids: Iterable[str],
+    ):
+        """Preload model defaults and overrides for a set of initial
+        conditions, keyed by ``InitialConditions.idIni``."""
+        self._prefetch_single_id(
+            SINGLE_ID_LEVELS["initial_conditions"], model, target_tables,
+            ini_ids,
+        )
+
+    def resolve_initial_conditions(
+        self, model: str, target_table: str, ini_id: str
+    ):
+        return self._resolve_single_id(
+            SINGLE_ID_LEVELS["initial_conditions"], model, target_table,
+            ini_id,
+        )
+
+    def has_initial_conditions_override(
+        self, model: str, target_table: str, parameter: str, ini_id: str
+    ) -> bool:
+        return self._has_single_id_override(
+            SINGLE_ID_LEVELS["initial_conditions"], model, target_table,
+            parameter, ini_id,
+        )

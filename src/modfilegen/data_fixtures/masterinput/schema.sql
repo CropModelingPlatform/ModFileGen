@@ -56,6 +56,16 @@ CREATE TABLE InitialConditionsLayers (
     NH4initf REAL
 );
 
+CREATE TABLE InitialConditionsParameterOverrides (
+    idIni       TEXT NOT NULL,
+    Model       TEXT NOT NULL,
+    TargetTable TEXT NOT NULL,
+    Parameter   TEXT NOT NULL,
+    Value       TEXT NOT NULL,
+    PRIMARY KEY (Model, TargetTable, Parameter, idIni),
+    FOREIGN KEY (idIni) REFERENCES InitialConditions (idIni)
+);
+
 CREATE TABLE [InorganicFOperations] (
 [idFertInorg] VARCHAR(30),
 [InorgFertiPolicyCode] VARCHAR(30),
@@ -110,6 +120,15 @@ CREATE TABLE [Models] (
 [N°] COUNTER(10),
 [Model] VARCHAR(30),
 [Order] SMALLINT(5)
+);
+
+CREATE TABLE OperationParameterOverrides (
+    idOperation TEXT NOT NULL,
+    Model       TEXT NOT NULL,
+    TargetTable TEXT NOT NULL,
+    Parameter   TEXT NOT NULL,
+    Value       TEXT NOT NULL,
+    PRIMARY KEY (Model, TargetTable, Parameter, idOperation)
 );
 
 CREATE TABLE [OrganicFOperations] (
@@ -338,3 +357,9 @@ ON SoilParameterOverrides (Model, TargetTable, IdSoil);
 CREATE INDEX idx_idsoiltl ON SoilTypes (Lower(SoilTextureType));
 
 CREATE INDEX idx_dailyobs_idsim ON dailyobs (idsim);
+
+CREATE INDEX IF NOT EXISTS idx_operation_parameter_override_lookup
+ON OperationParameterOverrides (Model, TargetTable, idOperation);
+
+CREATE INDEX IF NOT EXISTS idx_initial_conditions_override_lookup
+ON InitialConditionsParameterOverrides (Model, TargetTable, idIni);
