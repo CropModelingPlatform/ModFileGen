@@ -1,5 +1,6 @@
 from modfilegen.converter import Converter
 from sqlite3 import Connection
+import sqlite3
 import os
 import pandas as pd
 import traceback
@@ -454,53 +455,51 @@ def writeBlockInitialCondition(
     fileContent = ""
     dssat_queryRead = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
-    fetchAllQuery = "Select SimUnitList.idsim, SimUnitList.StartYear, SimUnitList.StartDay,CropManagement.SowingDate, ListCultOption.PRCROP FROM (ListCultOption INNER JOIN (ListCultivars INNER JOIN CropManagement ON ListCultivars.IdCultivar = CropManagement.Idcultivar) ON ListCultOption.CodePSpecies = ListCultivars.CodePSpecies) INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt Where IdSim ='%s';"%(idSim)
+    fetchAllQuery = "Select SimUnitList.idsim, SimUnitList.idIni, SimUnitList.StartYear, SimUnitList.StartDay,CropManagement.SowingDate, ListCultOption.PRCROP FROM (ListCultOption INNER JOIN (ListCultivars INNER JOIN CropManagement ON ListCultivars.IdCultivar = CropManagement.Idcultivar) ON ListCultOption.CodePSpecies = ListCultivars.CodePSpecies) INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt Where IdSim ='%s';"%(idSim)
     dataTable = pd.read_sql_query(fetchAllQuery, master_input_connection)
     siteColumnsHeader = "@C   PCR ICDAT  ICRT  ICND  ICRN  ICRE  ICWD ICRES ICREN ICREP ICRIP ICRID ICNAME"
     fileContent += "\n"
     fileContent += "*INITIAL CONDITIONS\n"
     fileContent += siteColumnsHeader + "\n"
-    rw = DT[DT["Champ"] == "LNIC"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_init["C"].format(float(Dv))
-    fileContent += v_fmt_init["PCR"].format(dataTable["PRCROP"].values[0])
+    # idIni names the set of initial conditions, which is the grain an
+    # InitialConditionsParameterOverrides row is keyed by.
+    idIni = dataTable["idIni"].values[0] if "idIni" in dataTable else None
+
+    def initial(champ, value):
+        return initial_condition_parameter(
+            parameter_resolver, idIni, champ, value
+        )
+
+    def from_dictionary(champ):
+        return initial(champ, DT[DT["Champ"] == champ]["dv"].values[0])
+
+    fileContent += v_fmt_init["C"].format(float(from_dictionary("LNIC")))
+    # PCR and ICDAT are data here, not defaults: the previous crop comes
+    # from ListCultOption and the date from the simulation's own start. An
+    # override of PRCROP or IDAYIC wins over that value, which is what an
+    # imported experiment needs -- BRPI0202 declares both.
+    fileContent += v_fmt_init["PCR"].format(
+        initial("PRCROP", dataTable["PRCROP"].values[0])
+    )
     s = str(dataTable["StartYear"].values[0])[2:4] + format(dataTable["StartDay"].values[0], "03.0f")
-    fileContent += v_fmt_init["ICDAT"].format(s)
-    rw = DT[DT["Champ"] == "WRESR"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_init["ICRT"].format(float(Dv))
-    rw = DT[DT["Champ"] == "WRESND"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_init["ICND"].format(float(Dv))
-    rw = DT[DT["Champ"] == "EFINOC"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_init["ICRN"].format(float(Dv))
-    rw = DT[DT["Champ"] == "EFNFIX"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_init["ICRE"].format(float(Dv))
-    rw = DT[DT["Champ"] == "ICWD"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_init["ICWD"].format(float(Dv))
-    rw = DT[DT["Champ"] == "ICRES"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_init["ICRES"].format(float(Dv))
-    rw = DT[DT["Champ"] == "ICREN"]
-    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_init["ICDAT"].format(dssat_yyddd(initial("IDAYIC", s)))
+    fileContent += v_fmt_init["ICRT"].format(float(from_dictionary("WRESR")))
+    fileContent += v_fmt_init["ICND"].format(float(from_dictionary("WRESND")))
+    fileContent += v_fmt_init["ICRN"].format(float(from_dictionary("EFINOC")))
+    fileContent += v_fmt_init["ICRE"].format(float(from_dictionary("EFNFIX")))
+    fileContent += v_fmt_init["ICWD"].format(float(from_dictionary("ICWD")))
+    fileContent += v_fmt_init["ICRES"].format(float(from_dictionary("ICRES")))
+    Dv = from_dictionary("ICREN")
     if float(Dv) == -99: fileContent += format(-99, "6.0f")
     else: fileContent += v_fmt_init["ICREN"].format(float(Dv))
-    rw = DT[DT["Champ"] == "ICREP"]
-    Dv = rw["dv"].values[0]
+    Dv = from_dictionary("ICREP")
     if float(Dv) == -99: fileContent += format(-99, "6.0f")
     else: fileContent += v_fmt_init["ICREP"].format(float(Dv))
-    rw = DT[DT["Champ"] == "ICRIP"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_init["ICRIP"].format(float(Dv))
-    rw = DT[DT["Champ"] == "ICRID"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_init["ICRID"].format(float(Dv))
-    rw = DT[DT["Champ"] == "ICNAME"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_init["ICNAME"].format(Dv) + "\n"
+    fileContent += v_fmt_init["ICRIP"].format(float(from_dictionary("ICRIP")))
+    fileContent += v_fmt_init["ICRID"].format(float(from_dictionary("ICRID")))
+    fileContent += v_fmt_init["ICNAME"].format(
+        from_dictionary("ICNAME")
+    ) + "\n"
     dssat_tableName = "dssat_x_initial_condition_data"
     fileContent += writeBlockInitialConditionData(
         dssat_tableName,
@@ -695,7 +694,7 @@ def writeBlockPlantingDetail(
 
 def writeBlockIrrigationWater(
     dssat_tableName, dssat_tableId, modelDictionary_Connection, idSim=None,
-    master_input_connection=None, Dv_irri=None,
+    master_input_connection=None, Dv_irri=None, parameter_resolver=None,
 ):
     fileContent = ""
     dssat_queryRead  = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
@@ -734,7 +733,7 @@ def writeBlockIrrigationWater(
     dssat_tableName = "dssat_x_irrigation_water_data"
     fileContent += writeBlockIrrigationWaterData(
         dssat_tableName, modelDictionary_Connection, idSim,
-        master_input_connection, Dv_irri,
+        master_input_connection, Dv_irri, parameter_resolver,
     )
     return fileContent
 
@@ -744,6 +743,7 @@ def writeBlockIrrigationWater(
 #: mode refuses a rotation, so this joins without multiplying rows.
 _IRRIGATIONS = """
     SELECT SimUnitList.StartYear, CropManagement.sowingdate,
+           IrrigationFOperations.idIrrigation,
            IrrigationFOperations.IrrigationNumber,
            IrrigationFOperations.DIrrigation,
            IrrigationFOperations.IrrigationAmount
@@ -759,7 +759,7 @@ _IRRIGATIONS = """
 
 def writeBlockIrrigationWaterData(
     dssat_tableName, modelDictionary_Connection, idSim=None,
-    master_input_connection=None, Dv_irri=None,
+    master_input_connection=None, Dv_irri=None, parameter_resolver=None,
 ):
     """The dated irrigations, one line per declared operation.
 
@@ -769,6 +769,12 @@ def writeBlockIrrigationWaterData(
     of 27.9 mm on a date belonging to no year of the simulation, and
     nothing said so. The amounts and dates live in IrrigationFOperations,
     and are read from there now, as the fertiliser block already did.
+
+    IRRCOD, which the file writes as IROP, is the one value here that
+    belongs to the single application rather than to the policy: a
+    sprinkled first watering among thirty flooded ones. It is read per
+    idIrrigation from OperationParameterOverrides, and falls back to the
+    dictionary default when no row names it.
     """
     fileContent = ""
     dssat_queryRead = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
@@ -808,7 +814,15 @@ def writeBlockIrrigationWaterData(
                     operations["StartYear"].values[index], sowing + offset
                 )
             )
-        fileContent += v_fmt_irrigation["IROP"].format(method)
+        fileContent += v_fmt_irrigation["IROP"].format(
+            operation_parameter(
+                parameter_resolver,
+                operations["idIrrigation"].values[index],
+                IRRIGATION_DATA_TABLE,
+                "IRRCOD",
+                method,
+            )
+        )
         fileContent += v_fmt_irrigation["IRVAL"].format(
             float(operations["IrrigationAmount"].values[index])
         )
@@ -1336,6 +1350,154 @@ def crop_season_overrides(parameter_resolver, idMangt, season_order, plant_order
 simulation_overrides = crop_season_overrides
 
 
+#: The ModelsDictionary table a per-irrigation override names, and the one a
+#: set of initial conditions names. Unlike :data:`OVERRIDABLE_TABLES` these
+#: are not resolved per crop-season: an irrigation belongs to one operation
+#: and the initial conditions to one ``idIni``.
+IRRIGATION_DATA_TABLE = "dssat_x_irrigation_water_data"
+INITIAL_CONDITION_TABLE = "dssat_x_initial_condition"
+
+#: The operations of the managements of a chunk, so their ids can be
+#: prefetched in the parent. One irrigation of thirty is a row of its own in
+#: OperationParameterOverrides, keyed by idIrrigation.
+_IRRIGATION_IDS = """
+    SELECT DISTINCT IrrigationFOperations.idIrrigation
+    FROM IrrigationFOperations
+    JOIN CropManagement
+         ON CropManagement.IrrigationPolicyCode
+            = IrrigationFOperations.IrrigationPolicyCode
+    WHERE CropManagement.idMangt IN ({marks})
+"""
+
+_INITIAL_CONDITION_IDS = """
+    SELECT DISTINCT SimUnitList.idIni
+    FROM SimUnitList
+    WHERE SimUnitList.idMangt IN ({marks})
+"""
+
+
+def _has_any_row(connection, table):
+    """Whether ``table`` holds a row, or does not exist.
+
+    The two levels below are usually empty -- an override is a delta, and
+    most databases carry none -- so the id queries that feed their prefetch
+    are skipped entirely in that case. The writers ask
+    ``has_..._override`` first, so nothing prefetched means nothing
+    overridden.
+    """
+    try:
+        return connection.execute(
+            f"SELECT 1 FROM {table} LIMIT 1"
+        ).fetchone() is not None
+    except sqlite3.OperationalError as exc:
+        if f"no such table: {table.casefold()}" not in str(exc).casefold():
+            raise
+        return False
+
+
+def _ids_for_managements(connection, query, management_ids):
+    ids = sorted({
+        str(identifier) for identifier in management_ids
+        if identifier is not None
+    })
+    found = set()
+    for offset in range(0, len(ids), 500):
+        batch = ids[offset:offset + 500]
+        marks = ", ".join("?" for _ in batch)
+        found.update(
+            row[0] for row in connection.execute(
+                query.format(marks=marks), batch
+            )
+            if row[0] is not None
+        )
+    return found
+
+
+def prefetch_operation_levels(
+    parameter_resolver, master_input_connection, management_ids
+):
+    """Preload the per-operation and per-``idIni`` overrides of a chunk.
+
+    Called **in the parent process**, like every other prefetch here: a loky
+    worker re-imports the package and would see only the dictionary
+    defaults. The ids are derived with SQL from the managements, so a caller
+    needs only what it already has.
+    """
+    if parameter_resolver is None:
+        return
+    if _has_any_row(master_input_connection, "OperationParameterOverrides"):
+        parameter_resolver.prefetch_operation(
+            "dssat",
+            [IRRIGATION_DATA_TABLE],
+            _ids_for_managements(
+                master_input_connection, _IRRIGATION_IDS, management_ids
+            ),
+        )
+    if _has_any_row(
+        master_input_connection, "InitialConditionsParameterOverrides"
+    ):
+        parameter_resolver.prefetch_initial_conditions(
+            "dssat",
+            [INITIAL_CONDITION_TABLE],
+            _ids_for_managements(
+                master_input_connection,
+                _INITIAL_CONDITION_IDS,
+                management_ids,
+            ),
+        )
+
+
+def operation_parameter(parameter_resolver, operation_id, table, champ, value):
+    """``value``, unless an OperationParameterOverrides row applies.
+
+    The same shape as ``site_parameter`` in the weather converter: the
+    predicate is asked first, so a resolver that was never prefetched at
+    this level -- the usual case, since the table is usually empty -- costs
+    one dictionary lookup and changes nothing.
+    """
+    if parameter_resolver is None or operation_id is None:
+        return value
+    if not parameter_resolver.has_operation_override(
+        "dssat", table, champ, operation_id
+    ):
+        return value
+    return parameter_resolver.resolve_operation(
+        "dssat", table, operation_id
+    )[champ.casefold()]
+
+
+def initial_condition_parameter(parameter_resolver, ini_id, champ, value):
+    """``value``, unless an InitialConditionsParameterOverrides row applies.
+
+    ``PRCROP`` and ``IDAYIC`` are data in this schema -- the previous crop
+    comes from ListCultOption and the measurement date from the simulation's
+    own start -- so for those two the override wins over a real value, not
+    over a default. For the rest it wins over the ModelsDictionary default.
+    """
+    if parameter_resolver is None or ini_id is None:
+        return value
+    if not parameter_resolver.has_initial_conditions_override(
+        "dssat", INITIAL_CONDITION_TABLE, champ, ini_id
+    ):
+        return value
+    return parameter_resolver.resolve_initial_conditions(
+        "dssat", INITIAL_CONDITION_TABLE, ini_id
+    )[champ.casefold()]
+
+
+def dssat_yyddd(value):
+    """A yyddd date as the X file writes it, from a number or a string.
+
+    The dictionary stores IDAYIC as a number -- 10152 -- and an override is
+    read back as one, so 1001 must come out as ``01001`` and not ``1001``.
+    """
+    text = str(value).strip()
+    try:
+        return f"{int(float(text)):05d}"
+    except ValueError:
+        return text
+
+
 def dictionary_or_override(DT, overrides, champ):
     """The value for ``champ``: the caller's override, else the default.
 
@@ -1821,7 +1983,7 @@ class DssatXConverter(Converter):
             fileContent += "\n"
         else: fileContent += writeBlockIrrigationWater(
             dssat_tableName, dssat_tableId, modelDictionary_Connection, idSim,
-            master_input_connection, Dv_irri,
+            master_input_connection, Dv_irri, parameter_resolver,
         )
         
         # Fertilizer

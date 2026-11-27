@@ -252,6 +252,13 @@ def process_chunk(*args):
         [dssatweatherconverter.WEATHER_SITE_TABLE],
         {row["idPoint"] for row in chunk},
     )
+    # Per-irrigation and per-idIni overrides. Skipped at no cost when their
+    # tables are empty, which is the usual case.
+    dssatxconverter.prefetch_operation_levels(
+        parameter_resolver,
+        MasterInput_Connection,
+        {row["idMangt"] for row in chunk},
+    )
         
     for i, row in enumerate(chunk):
         write_header = not os.path.exists(tmp_csv)

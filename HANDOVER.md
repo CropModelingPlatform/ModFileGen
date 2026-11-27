@@ -159,9 +159,19 @@ own, for `NumLayer`, and the crop-season level for
 the dictionary defaults rather than raising, which the `missing_table_message`
 check gives each level for free.
 
-**No writer reads the two new levels yet.** The resolver serves them and the
-fixture ships them empty, so nothing changed -- a real DSSAT v4.8 successive
-run on the migrated fixture gives results identical to the one before it.
+Both are wired into the DSSAT export: `IRRCOD` per `idIrrigation` in
+`writeBlockIrrigationWaterData`, and every field of
+`dssat_x_initial_condition` per `idIni` in `writeBlockInitialCondition`.
+`prefetch_operation_levels` derives the ids with SQL from a chunk's
+managements and runs in the parent at both call sites. It returns
+immediately while the override tables are empty, and each writer asks
+`has_..._override` before resolving, so an unprefetched resolver falls back
+rather than raising -- which is why the usual run pays nothing.
+
+Watch two things there. `PRCROP` and `IDAYIC` are **data**, not defaults, so
+an override of those wins over a real value. And `IDAYIC` is stored as a
+number, so `dssat_yyddd` pads it back to five digits -- `01001`, not
+`1001`, in a field DSSAT reads by position.
 
 **An override names the `ModelsDictionary` `Champ`, never the name the
 model's own file uses.** The row spacing is `ROWSPC` and the file writes it
@@ -198,9 +208,10 @@ DSSAT, for all five `SIMULATION CONTROLS` sub-blocks, listed in
 `dssat_x_planting_detail`, which carries `ROWSPC`/`PLRS`, `SDEPHT`/`PLDP`
 and `PLTPOP`/`PPOE`. Every other DSSAT writer still takes
 `DT[DT["Champ"] == name]["dv"].values[0]` straight from the dictionary, so
-an override it does not know about is inert. The operation and
-initial-conditions levels have nothing in any writer yet, though their
-tables and their resolver methods exist.
+an override it does not know about is inert. The operation level is wired
+for the irrigations and the initial-conditions level for its whole table;
+the fertiliser, residue and tillage operations are not, and are the next
+ones an import needs.
 
 **`crop_season_overrides` returns only the parameters a row actually
 names**, decided by `has_management_override`, not the dictionary defaults

@@ -20,6 +20,7 @@ import sqlite3
 
 import pytest
 
+from modfilegen.Converter.DssatConverter import dssatsoilconverter, dssatxconverter
 from modfilegen.parameter_resolver import ParameterResolver
 
 IRRIGATION_TABLE = "dssat_x_irrigation_water_data"
@@ -271,3 +272,192 @@ def test_the_levels_are_separate(connections):
     assert not resolver.has_point_override(
         "dssat", IRRIGATION_TABLE, "IRRCOD", OPERATION
     )
+
+
+# --- the writers read them -------------------------------------------------
+#
+# Up to here the tests hold the resolver. These hold the two DSSAT writers
+# that ask it, which is what makes the levels do anything.
+
+
+ROTATION = "ROT_MAIZE_PEANUT_3Y"
+SIM = "5.925_6.025_2000_ROT_MAIZE_PEANUT_3Y_2"
+
+
+@pytest.fixture
+def one_season(masterinput_copy):
+    """The fixture recast on season 2 of the rotation, as the successive
+    converter's ``configure_season_connection`` leaves it for the legacy
+    writers."""
+    connection = sqlite3.connect(str(masterinput_copy))
+    connection.execute(
+        "DELETE FROM CropManagement WHERE NOT"
+        " (idMangt = ? AND SeasonOrder = 2)",
+        (ROTATION,),
+    )
+    connection.execute(
+        "UPDATE SimUnitList SET StartYear = 2001, StartDay = 140,"
+        " EndYear = 2002, EndDay = 149 WHERE idMangt = ?",
+        (ROTATION,),
+    )
+    connection.commit()
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+def prefetched(master, dictionary):
+    """A resolver prefetched the way the parent process does it.
+
+    The soil level comes too, because the initial-conditions block writes
+    its per-layer section from the soil, and a resolver that was handed in
+    unprefetched for that level raises rather than falling back.
+    """
+    resolver = ParameterResolver(dictionary, master)
+    soil_ids = {
+        row[0] for row in master.execute("SELECT DISTINCT idsoil FROM SimUnitList")
+    }
+    resolver.prefetch("dssat", dssatsoilconverter.PARAMETER_TABLES, soil_ids)
+    dssatxconverter.prefetch_operation_levels(resolver, master, [ROTATION])
+    return resolver
+
+
+def irrigation_lines(dictionary, master, resolver):
+    block = dssatxconverter.writeBlockIrrigationWaterData(
+        IRRIGATION_TABLE, dictionary, SIM, master, "R", resolver
+    )
+    return [
+        line for line in block.splitlines()
+        if line.strip() and not line.startswith("@")
+    ]
+
+
+def initial_conditions_line(dictionary, master, resolver):
+    block = dssatxconverter.writeBlockInitialCondition(
+        INITIAL_TABLE, SIM, dictionary, master, resolver
+    )
+    return next(
+        line for line in block.splitlines()
+        if line.strip() and not line.startswith(("@", "*"))
+    )
+
+
+def test_one_irrigation_of_three_can_use_another_method(
+    one_season, modelsdictionary_db
+):
+    """The point of the operation level: a sprinkled watering among flooded
+    ones. IRR_ROT_TEST declares three, and only the second is overridden."""
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        override_an_operation(
+            one_season, "IRR_ROT_TEST_2", IRRIGATION_TABLE, "IRRCOD", "IR004"
+        )
+        lines = irrigation_lines(
+            dictionary, one_season, prefetched(one_season, dictionary)
+        )
+
+        assert len(lines) == 3
+        assert [line.split()[2] for line in lines] == [
+            "IR002", "IR004", "IR002",
+        ]
+    finally:
+        dictionary.close()
+
+
+def test_without_an_override_every_irrigation_keeps_the_default(
+    one_season, modelsdictionary_db
+):
+    """No row, no change -- the state the fixture ships in."""
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        with_resolver = irrigation_lines(
+            dictionary, one_season, prefetched(one_season, dictionary)
+        )
+        without = irrigation_lines(dictionary, one_season, None)
+
+        assert with_resolver == without
+        assert {line.split()[2] for line in with_resolver} == {"IR002"}
+    finally:
+        dictionary.close()
+
+
+@pytest.mark.parametrize(
+    "parameter, written, column",
+    [
+        ("ICRES", "2500", 8),
+        ("ICRIP", "50", 11),
+        ("ICRID", "15", 12),
+    ],
+)
+def test_an_initial_condition_override_reaches_the_file(
+    one_season, modelsdictionary_db, parameter, written, column
+):
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        ini, = one_season.execute(
+            "SELECT idIni FROM SimUnitList WHERE idsim = ?", (SIM,)
+        ).fetchone()
+        override_the_initial_conditions(one_season, ini, parameter, written)
+        line = initial_conditions_line(
+            dictionary, one_season, prefetched(one_season, dictionary)
+        )
+
+        assert float(line.split()[column]) == float(written)
+    finally:
+        dictionary.close()
+
+
+def test_the_previous_crop_is_data_an_override_can_replace(
+    one_season, modelsdictionary_db
+):
+    """PCR comes from ListCultOption, so here the override wins over a real
+    value rather than over a default -- which is what an imported
+    experiment needs."""
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        ini, = one_season.execute(
+            "SELECT idIni FROM SimUnitList WHERE idsim = ?", (SIM,)
+        ).fetchone()
+        before = initial_conditions_line(dictionary, one_season, None)
+        override_the_initial_conditions(one_season, ini, "PRCROP", "WH")
+        after = initial_conditions_line(
+            dictionary, one_season, prefetched(one_season, dictionary)
+        )
+
+        assert before.split()[1] != "WH"
+        assert after.split()[1] == "WH"
+    finally:
+        dictionary.close()
+
+
+def test_the_measurement_date_keeps_five_digits(
+    one_season, modelsdictionary_db
+):
+    """IDAYIC is stored as a number, so an override of 1001 must come out
+    as 01001 and not 1001 -- a yyddd field DSSAT reads by position."""
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        ini, = one_season.execute(
+            "SELECT idIni FROM SimUnitList WHERE idsim = ?", (SIM,)
+        ).fetchone()
+        override_the_initial_conditions(one_season, ini, "IDAYIC", "1001")
+        line = initial_conditions_line(
+            dictionary, one_season, prefetched(one_season, dictionary)
+        )
+
+        assert line.split()[2] == "01001"
+    finally:
+        dictionary.close()
+
+
+def test_the_initial_conditions_are_unchanged_without_an_override(
+    one_season, modelsdictionary_db
+):
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        assert initial_conditions_line(
+            dictionary, one_season, prefetched(one_season, dictionary)
+        ) == initial_conditions_line(dictionary, one_season, None)
+    finally:
+        dictionary.close()

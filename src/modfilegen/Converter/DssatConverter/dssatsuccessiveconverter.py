@@ -1196,6 +1196,14 @@ def prefetch_soil_services(context, rows, coordinate_resolver):
         [dssatweatherconverter.WEATHER_SITE_TABLE],
         {row["idPoint"] for row in rows},
     )
+    # Per-irrigation and per-idIni overrides, from the same parent process.
+    # Skipped at no cost when their tables are empty, which is the usual
+    # case, so the parallel path pays two trivial queries per group.
+    dssatxconverter.prefetch_operation_levels(
+        context["parameter_resolver"],
+        connection,
+        {row["idMangt"] for row in rows},
+    )
     coordinate_resolver.prefetch({row["idPoint"] for row in rows})
     context["coordinate_resolver"] = coordinate_resolver
     context["soil_files"] = {}

@@ -493,9 +493,10 @@ difference would be ours.
    `NumLayer`: the per-layer initial values are real columns already, in
    `InitialConditionsLayers`, so the gap was only at the profile level.
 3. ~~**Add `OperationParameterOverrides`**~~ -- done, keyed by the
-   operation's own identity. The resolver reads both; **no DSSAT writer
-   reads them yet**, which is the next step before the import can be
-   compared.
+   operation's own identity, and wired: `IRRCOD` is read per
+   `idIrrigation` and every field of `dssat_x_initial_condition` per
+   `idIni`. `prefetch_operation_levels` runs in the parent at both call
+   sites and costs nothing while the tables are empty.
 4. **Write the import** for one experiment, storing only what differs from
    the dictionary defaults.
 5. **Compare the two runs' output variables**, not their input files.

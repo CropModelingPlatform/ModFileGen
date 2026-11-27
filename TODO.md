@@ -92,15 +92,31 @@ and linked to an issue or pull request when one exists.
   the migrated fixture gives results identical to the run before it, column
   by column. The selftest digests were regenerated with
   `modfilegen.selftest.write_reference`.
-- [ ] **No writer reads the two new levels yet.** The resolver serves them
-  and the fixture ships them empty, so nothing changes until
-  `writeBlockIrrigationWaterData` asks for `IRRCOD` per `idIrrigation` and
-  the initial-conditions writer asks for the six Champs per `idIni`. Each is
-  a `prefetch_operation` / `prefetch_initial_conditions` call **in the
-  parent process** plus a `dictionary_or_override` lookup in the writer.
-  This blocks the comparison step of the import: an import writing
-  overrides the export ignores would compare as a difference, and the
-  difference would be ours.
+- [x] Both new levels are wired into the DSSAT export.
+  `writeBlockIrrigationWaterData` reads `IRRCOD` per `idIrrigation`, so one
+  watering of thirty can be sprinkled among flooded ones -- the value that
+  made this level necessary. `writeBlockInitialCondition` reads every field
+  of `dssat_x_initial_condition` per `idIni`, the six named in the migration
+  included.
+
+  Two notes. `PRCROP` and `IDAYIC` are **data** in this schema -- the
+  previous crop comes from `ListCultOption`, the date from the simulation's
+  own start -- so an override there wins over a real value, not over a
+  default, which is what an imported experiment needs. And `IDAYIC` is
+  stored as a number, so `dssat_yyddd` pads it: an override of 1001 must
+  come out `01001` in a field DSSAT reads by position.
+
+  `prefetch_operation_levels` derives both id sets with SQL from the
+  managements of a chunk and runs **in the parent**, at both call sites
+  (standard and successive). It returns immediately when the override
+  tables are empty, and the writers ask `has_..._override` before
+  resolving, so an unprefetched resolver falls back instead of raising.
+
+  Verified on real DSSAT v4.8 successive runs: with no override rows the
+  results are identical to before the wiring, column by column, and the
+  timing is unchanged (0.62-0.63 s over three repeats each). With rows, the
+  X file shows `PCR = WH`, `ICRES = 2500` and `IR002 IR004 IR002` on the
+  three irrigations, and the yields move.
 - [x] DSSAT's weather writer honours `PointParameterOverrides`. STICS v11's
   station writer had from the start, DSSAT's did not, so the same database
   described two different stations to the two models. `WNDHT` is why it
