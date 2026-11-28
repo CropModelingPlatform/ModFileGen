@@ -846,21 +846,32 @@ class _Mapper:
             )
         return days
 
-    def simulation_start(self, controls, sowing_year, sowing_doy):
+    def simulation_start(self, initial, controls, sowing_year, sowing_doy):
         """When the simulation begins: ``(year, day of year)``.
 
-        From ``SDATE`` of ``*SIMULATION CONTROLS``, which is what DSSAT
-        reads, and from the sowing date only when the experiment declares
-        no start. The two are not the same: ``BRPI0202`` starts twelve
-        days before it sows, so the soil water has time to settle.
+        From **``ICDAT``, the date of the initial conditions**, because
+        that is the day the soil state is known and a simulation cannot
+        begin before it. ``SDATE`` of the simulation controls is the
+        fallback and the sowing date the last resort.
+
+        The three are often the same day -- ``BRPI0202`` has ``ICDAT`` and
+        ``SDATE`` both at 02060 -- but they mean different things, and
+        starting at the sowing date instead lost twelve days of soil
+        water: 26 mm of soil evaporation over the season.
         """
-        declared = controls.get("SDATE") if controls is not None else None
-        if declared is not None:
-            self.mapped("*SIMULATION CONTROLS", "SDATE")
+        for level, column, section in (
+            (initial, "ICDAT", "*INITIAL CONDITIONS"),
+            (controls, "SDATE", "*SIMULATION CONTROLS"),
+        ):
+            declared = level.get(column) if level is not None else None
+            if declared is None:
+                continue
             try:
-                return cv.yyddd_to_date(declared)
+                start = cv.yyddd_to_date(declared)
             except ValueError:
-                pass
+                continue
+            self.mapped(section, column)
+            return start
         return sowing_year, sowing_doy
 
     def simulation_end(self, sowing_year, sowing_doy, days):
@@ -947,7 +958,9 @@ class _Mapper:
         # taking the sowing date as the start lost twelve days of soil
         # water: the round trip reported 26 mm less soil evaporation
         # (ESCM 123 against 97) and a season's water balance with it.
-        start = self.simulation_start(controls, start_year, self.sowing_doy)
+        start = self.simulation_start(
+            initial, controls, start_year, self.sowing_doy,
+        )
         point_id = soil_id = None
         if field is not None:
             station = field.get("WSTA")

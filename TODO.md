@@ -229,10 +229,14 @@ and linked to an issue or pull request when one exists.
   **The import started the simulation at sowing.** `BRPI0202` starts on
   day 60 and sows on 72, and taking the sowing date as the start lost
   twelve days of soil water: 26 mm of soil evaporation over the season
-  (`ESCM` 123 against 97). `SDATE` of the simulation controls decides,
-  and the sowing date is the fallback. `SimUnitList` also gets a real end
-  now -- sowing plus `DHarvest`, rolled into the following year when the
-  season runs past December -- instead of day 365.
+  (`ESCM` 123 against 97). The start is **`ICDAT`, the date of the
+  initial conditions**, because that is the day the soil state is known
+  and a simulation cannot begin before it; `SDATE` of the simulation
+  controls is the fallback and the sowing date the last resort. The three
+  are often the same day -- `BRPI0202` has `ICDAT` and `SDATE` both at
+  02060 -- but they mean different things. `SimUnitList` also gets a real
+  end now -- sowing plus `DHarvest`, rolled into the following year when
+  the season runs past December -- instead of day 365.
 
   After both: `ESCM` agrees, `ETCM` is 306 against 305 and `EPCP` 183.0
   against 182.5. The soil itself already round-tripped exactly, value for
@@ -251,34 +255,31 @@ and linked to an issue or pull request when one exists.
   the fixture's four crop-seasons give 0.019, 0.269, 0.018, 0.043 as
   ever.
 
-- [ ] **A decision for the user, and the last structural difference.**
-  `CO2EM 113.6 -> 0.0` is not a simulation difference: the experiment
-  asks for `CAOUT = Y` and the regenerated file writes `N`, so DSSAT
-  reports 0. But `CAOUT = Y` **is** the dictionary's resolved default for
-  `IDETC`, so the delta rule writes no override -- and the writer's
-  fallback is not the default, it is the `--daily-output` flag. The two
-  diverge, and that breaks the invariant everything else rests on: *the
-  dictionary default is what you get when nothing says otherwise*.
+- [x] The `OUTPUTS` differences are **ignored on purpose**, by decision.
+  `CO2EM 113.6 -> 0.0` is the visible one: the experiment asks for
+  `CAOUT = Y`, the regenerated file writes `N`, and DSSAT then reports 0
+  instead of computing it. It is a difference in what the run was asked
+  to *report*, not in what it simulated.
 
-  Three ways out, and the choice is not mine because each has a cost:
+  It cannot be expressed as an override either, and the reason is worth
+  recording: `CAOUT = Y` **is** the dictionary's resolved default for
+  `IDETC`, so the delta rule writes no row -- while the writer's fallback
+  is the `--daily-output` flag and not the default. Closing that would
+  mean either making every run write `PlantGro.OUT` and its siblings, or
+  changing what the dictionary's defaults mean. Neither is worth it for a
+  reporting switch, so the divergence stays, documented here rather than
+  forgotten.
 
-  * **(a) leave it.** An experiment asking for an output that happens to
-    equal the dictionary default cannot be expressed, and the round trip
-    keeps reporting these as differences. Cheapest, least honest.
-  * **(b) make the dictionary default the fallback and let
-    `--daily-output` force on.** Correct by design, but `IDETG`, `IDETC`,
-    `IDETW`, `IDETN` and `VBOSE` all resolve to `Y`, so **every** run
-    would start writing `PlantGro.OUT` and its siblings -- disk, time,
-    and a changed run manifest.
-  * **(c) set the daily switches' dictionary defaults to `N`**, so the
-    dictionary describes what ModFileGen actually does. Then an
-    experiment asking for `Y` produces an override and everything is
-    consistent, at no cost to any run. But the dictionary is meant to
-    describe the *model's* defaults, and these came from datamill.
+  When reading a round trip, treat a variable that came back exactly
+  `0.0` as a candidate for this and check the switch before chasing the
+  number.
 
-  My own preference is (c) with the provenance documented in the
-  migration, but (b) is the one that needs no argument about what a
-  dictionary is for.
+- [ ] STICS v9 and APSIM still read only the profile row of
+  `InitialConditions`, never `InitialConditionsLayers`. **STICS v11
+  reads it and makes it mandatory** when `InitialConditions.option`
+  exists, and DSSAT does now too, so those two are the remaining gap --
+  a layered initial state is silently flattened for them, which is the
+  same defect the round trip found in DSSAT.
 
 - [ ] The driver and the guard that are still missing.
   **`applicability.py`** (stage 2): an experiment DSSAT can express and
