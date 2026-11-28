@@ -283,3 +283,35 @@ way to see what an experiment would become.
    is, ``agriscale import`` is useful for reading an experiment into the
    database and for the provenance it reports, and its output should be
    read rather than trusted.
+
+Running the original, and comparing
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``agriscale run`` runs what ModFileGen generates. ``tools/run_original.py``
+runs the experiment as DSSAT received it, so that the two can be compared
+**on their outputs** -- the only comparison that means anything, since a
+regenerated file is not meant to be byte-identical:
+
+.. code-block:: bat
+
+    uv run python tools\run_original.py C:\DSSAT48\Maize\BRPI0202.MZX ^
+        --compare runs\importe
+
+Everything DSSAT needs is copied into the run directory first, because it
+resolves the soil and the weather from its working directory. The
+``DSSBatch`` file is written for you: its treatment number has to land in
+the right columns, and when it does not DSSAT reads it as 0 and stops with
+``Unknown ERROR 5010``, which says nothing about the batch file.
+
+Without ``--compare`` it runs the original and prints a yield and a
+maturity date per treatment. With it, every output variable of the two runs
+is compared at 1e-4, with dates exact, and each difference names the run,
+the variable and both values.
+
+.. note::
+
+   On `BRPI0202` the comparison currently reports 259 differences over 8
+   runs, the largest being ``HWAM 4329`` against ``4349`` -- 0.46 %. None
+   has a structural cause left; ``TODO.md`` tracks what is known. A
+   variable that comes back exactly ``0.0`` is usually an output switch
+   that was not asked for rather than a simulation difference.
