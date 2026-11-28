@@ -286,7 +286,60 @@ def writeBlockCultivar(dssat_tableName, idMangt, modelDictionary_Connection, mas
     
 
 
-def writeBlockField(dssat_tableName, dssat_tableId, idMangt, modelDictionary_Connection):
+#: Where the field's position comes from: ``Coordinates`` of the point the
+#: simulation runs at.
+_FIELD_POSITION = """
+    SELECT Coordinates.latitudeDD, Coordinates.longitudeDD,
+           Coordinates.altitude
+    FROM SimUnitList
+    JOIN Coordinates ON Coordinates.idPoint = SimUnitList.idPoint
+    WHERE SimUnitList.idsim = ?
+"""
+
+
+def measured_position(position, champ, DT):
+    """The point's own value for ``champ``, else the dictionary default."""
+    if position is not None:
+        value = position.get(champ)
+        if value is not None and not pd.isna(value):
+            return float(value)
+    return float(DT[DT["Champ"] == champ]["dv"].values[0])
+
+
+def field_position(master_input_connection, idSim):
+    """The latitude, longitude and elevation of a simulation's point.
+
+    ``None`` when there is no connection or no row, which leaves the
+    dictionary defaults in place -- what every caller used to get.
+    """
+    if master_input_connection is None or idSim is None:
+        return None
+    found = master_input_connection.execute(
+        _FIELD_POSITION, (idSim,)
+    ).fetchone()
+    if found is None:
+        return None
+    latitude, longitude, altitude = found
+    return {"YCRD": latitude, "XCRD": longitude, "ELEV": altitude}
+
+
+def writeBlockField(
+    dssat_tableName, dssat_tableId, idMangt, modelDictionary_Connection,
+    position=None,
+):
+    """``*FIELDS``: the station, the soil and the field's own position.
+
+    ``XCRD``, ``YCRD`` and ``ELEV`` used to come from the ModelsDictionary
+    for every simulation ever generated -- longitude 1.0, latitude 0.0,
+    elevation 0.0 -- because this writer had no connection and the
+    coordinates live in ``Coordinates``. DSSAT reports them, and an
+    experiment at Piracicaba came out on the equator at longitude 1. The
+    round trip is what showed it: the original run reported ``LONG
+    -47.250`` and the regenerated one ``1.000000``.
+
+    ``position`` is the point's own, and a missing value still falls back
+    to the dictionary.
+    """
     fileContent = ""
     dssat_queryRead = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource], [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
@@ -334,15 +387,15 @@ def writeBlockField(dssat_tableName, dssat_tableId, idMangt, modelDictionary_Con
     rw = DT[DT["Champ"] == "FL"]
     Dv = rw["dv"].values[0]
     fileContent += v_fmt_fields["L"].format(float(Dv))
-    rw = DT[DT["Champ"] == "XCRD"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_fields["XCRD"].format(float(Dv))
-    rw = DT[DT["Champ"] == "YCRD"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_fields["YCRD"].format(float(Dv))
-    rw = DT[DT["Champ"] == "ELEV"]
-    Dv = rw["dv"].values[0]
-    fileContent += v_fmt_fields["ELEV"].format(float(Dv))
+    fileContent += v_fmt_fields["XCRD"].format(
+        measured_position(position, "XCRD", DT)
+    )
+    fileContent += v_fmt_fields["YCRD"].format(
+        measured_position(position, "YCRD", DT)
+    )
+    fileContent += v_fmt_fields["ELEV"].format(
+        measured_position(position, "ELEV", DT)
+    )
     rw = DT[DT["Champ"] == "AREA"]
     Dv = rw["dv"].values[0]
     fileContent += v_fmt_fields["AREA"].format(float(Dv))
@@ -2046,7 +2099,11 @@ class DssatXConverter(Converter):
         # FIELDS
         dssat_tableName = "dssat_x_field"
         dssat_tableId = "dssat_x_exp_id"
-        fileContent += writeBlockField(dssat_tableName, dssat_tableId, idMangt, modelDictionary_Connection)
+        fileContent += writeBlockField(
+            dssat_tableName, dssat_tableId, idMangt,
+            modelDictionary_Connection,
+            field_position(master_input_connection, idSim),
+        )
         
         # SOIL ANALYSIS
         dssat_tableName = "dssat_x_soil_analysis"

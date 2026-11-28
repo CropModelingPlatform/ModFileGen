@@ -197,13 +197,30 @@ and linked to an issue or pull request when one exists.
   looks at `InitialConditionsLayers` -- the profile row has to carry the
   mean or the export has nothing to write.
 
+- [x] A fifth defect, and the largest so far: **`XCRD`, `YCRD` and `ELEV`
+  came from the ModelsDictionary for every simulation ever generated** --
+  longitude 1.0, latitude 0.0, elevation 0.0 -- because
+  `writeBlockField` had no connection and the coordinates live in
+  `Coordinates`. An experiment at Piracicaba came out on the equator at
+  longitude 1, and DSSAT reports those three in `Summary.OUT`. The round
+  trip is exactly what showed it: `LONG -47.250` against `1.000000`.
+
+  `field_position` reads the point of the simulation and
+  `measured_position` falls back to the dictionary per value, so a point
+  with no altitude keeps the default rather than writing a None into a
+  fixed-width field. Verified: the fixture's four crop-seasons give
+  0.019, 0.269, 0.018 and 0.043 before and after, because DSSAT takes the
+  latitude it grows a crop by from the weather station and not from the
+  field -- so this changes what is *reported*, not what is simulated.
+  Differences on `BRPI0202` went from 330 to 306.
+
 - [ ] What the round trip still reports on `BRPI0202`, in order of size.
-  `ELEV 580 -> 0.0` and `LONG -47.250 -> 1.000000`: the station's position
-  does not reach the generated `.WTH` header. `CO2EM 113.6 -> 0.0`.
-  `DRCM 45 -> 35`, `ESCM 123 -> 97`, `ETCM 306 -> 281`: the water balance,
-  which the elevation and the initial water both feed. `HWAM 4329 -> 4349`
-  is 0.46 % and is a consequence rather than a cause. Each is a mapping
-  gap with a name now, which is what stage 5 was for.
+  `CO2EM 113.6 -> 0.0`, which points at the organic-matter method.
+  `DRCM 45 -> 35`, `ESCM 123 -> 97`, `ETCM 306 -> 281`: the water
+  balance, drainage and soil evaporation together, so a soil-site value
+  or the initial water. `NIAM 19 -> 16`. `HWAM 4329 -> 4349` is 0.46 %
+  and is a consequence rather than a cause -- chase the water balance
+  first. Each has a name now, which is what stage 5 was for.
 
 - [ ] The driver and the guard that are still missing.
   **`applicability.py`** (stage 2): an experiment DSSAT can express and
