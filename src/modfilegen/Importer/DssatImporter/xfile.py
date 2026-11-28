@@ -72,7 +72,7 @@ def code_of(path) -> str:
 def title_and_code(text: str) -> Tuple[Optional[str], Optional[str]]:
     """The declared code and title of ``*EXP.DETAILS``, if it has one."""
     for line in text.splitlines():
-        if not line.startswith("*"):
+        if not line.startswith(ff.OPENERS):
             continue
         found = _TITLE.match(line)
         if found:

@@ -31,12 +31,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from string import ascii_letters
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 from modfilegen.Importer.provenance import Origin, Sourced, sourced
 
 __all__ = [
     "MISSING",
+    "JOINED_NAMES",
+    "OPENERS",
     "PLUMBING",
     "is_blank",
     "is_comment",
@@ -72,6 +75,19 @@ _JOINED = re.compile(r"\.{2,}")
 #: that way, with eight extra columns of alternative organic carbon.
 _INLINE_COMMENT = re.compile(r"\s!(\s|$)")
 
+#: What opens a section. ``*`` everywhere, and ``$`` in a weather title --
+#: 99 of the 1049 weather files write ``$WEATHER DATA :`` instead of
+#: ``*WEATHER DATA :``, and a reader that accepted only ``*`` found no
+#: section in them at all, so 26 stations came back with no header and
+#: 157 000 daily rows were lost.
+OPENERS = ("*", "$")
+
+#: The one column name in DSSAT that holds a space, so a tokeniser splits
+#: it in two: ``@SITE COUNTRY LAT LONG SCS FAMILY`` of a ``.SOL``. The pair
+#: is merged back, keeping the span of both, which is what its value --
+#: ``Typic Eutrudox`` -- occupies.
+JOINED_NAMES = (("SCS", "FAMILY"),)
+
 
 def is_blank(line: str) -> bool:
     """Whether a line holds nothing a reader should see.
@@ -82,46 +98,75 @@ def is_blank(line: str) -> bool:
     return not line.strip().strip(PLUMBING).strip()
 
 
+def _number_token(token: str) -> Optional[float]:
+    """One token as a number, tolerating a trailing flag letter.
+
+    The corpus writes ``-99m`` for a missing rainfall, ``50.0N`` for a
+    latitude and ``0.4r`` for a dew point: a value with a unit or a
+    hemisphere stuck to it. Over the weather files that one habit accounts
+    for about eleven thousand cells, so it is read rather than refused.
+    Only *trailing* letters are stripped -- ``WSW`` is not a number.
+    """
+    text = token.strip().rstrip(ascii_letters)
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
 def is_absent(raw: Optional[str]) -> bool:
     """Whether a field says nothing: blank, or the ``-99`` marker.
 
-    ``-99``, ``-99.0`` and ``-99.`` all occur in the corpus, so the marker
-    is recognised numerically rather than by its spelling.
+    ``-99``, ``-99.0``, ``-99.`` and ``-99m`` all occur in the corpus, so
+    the marker is recognised numerically rather than by its spelling.
     """
     if raw is None:
         return True
     text = raw.strip().strip(PLUMBING).strip()
     if not text:
         return True
-    try:
-        return float(text) == -99.0
-    except ValueError:
-        return text == MISSING
+    tokens = text.split()
+    if len(tokens) == 1:
+        number = _number_token(tokens[0])
+        return number == -99.0 if number is not None else tokens[0] == MISSING
+    return False
 
 
-def as_number(raw: Optional[str]) -> Optional[float]:
+def as_number(raw: Optional[str], first: bool = False) -> Optional[float]:
     """A field as a number, or ``None`` when it says nothing.
 
-    The **last** whitespace-delimited token of the field, not the whole
-    of it. A right-aligned numeric field holds exactly one token, so this
-    changes nothing in the ordinary case -- and it recovers the value when
-    a neighbouring free-text column has spilled into the span.
+    A right-aligned numeric field holds exactly one token and this is
+    then unremarkable. It matters when a neighbour has spilled into the
+    span, which happens in both directions and is why ``first`` exists:
 
-    That happens in the corpus: a ``TNAME`` written without padding dots
-    is narrower in the header than in the data, so the span of the column
-    after it begins inside the name and held
-    ``'Russet Burbank       1'``. Text columns keep the whole field, since
-    a name may be several words; a number is one token.
+    * **Text before the number.** A ``TNAME`` written without padding dots
+      is narrower in the header than in the data, so the span of the
+      column after it begins inside the name and held
+      ``'Russet Burbank       1'``. The number is the **last** token.
+    * **Text after the number.** The last column of a ruler runs to the
+      end of the line, so a trailing note lands in it:
+      ``' -99   Wind data from Ames 8 WSW'``. The number is the **first**
+      token, and ``8`` is part of a sentence.
+
+    ``-99`` in any of its spellings reads as absent here as well, so a
+    caller never has to test for it.
     """
-    if is_absent(raw):
+    if raw is None:
         return None
-    return float(raw.split()[-1])
+    tokens = raw.strip().strip(PLUMBING).split()
+    numbers = [
+        number for number in (_number_token(token) for token in tokens)
+        if number is not None
+    ]
+    if not numbers:
+        return None
+    value = numbers[0] if first else numbers[-1]
+    return None if value == -99.0 else value
 
 
-def as_integer(raw: Optional[str]) -> Optional[int]:
-    if is_absent(raw):
-        return None
-    return int(float(raw.split()[-1]))
+def as_integer(raw: Optional[str], first: bool = False) -> Optional[int]:
+    value = as_number(raw, first=first)
+    return None if value is None else int(value)
 
 
 def as_text(raw: Optional[str]) -> Optional[str]:
@@ -233,6 +278,13 @@ class Ruler:
                 # earlier name of a joined token ends at its own text.
                 last = index_in_word == len(parts) - 1
                 named.append((part, token.end() if last else offset + cursor))
+        for first, second in JOINED_NAMES:
+            for index in range(len(named) - 1):
+                if named[index][0] == first and named[index + 1][0] == second:
+                    named[index:index + 2] = [
+                        (f"{first} {second}", named[index + 1][1])
+                    ]
+                    break
         columns: List[Column] = []
         for index, (name, ends) in enumerate(named):
             start = 0 if index == 0 else named[index - 1][1]
@@ -326,12 +378,24 @@ class Record:
         raw = self.raw(column)
         return sourced(convert(raw), raw, self.origin(column))
 
+    def _is_last(self, column: str) -> bool:
+        """Whether ``column`` is the one whose field runs to the line end.
+
+        Which decides where a number is, when something else shares the
+        span: before it everywhere else, after it here. See
+        :func:`as_number`.
+        """
+        return bool(self.ruler.columns) and \
+            self.ruler.columns[-1].name == column
+
     def number_of(self, column: str) -> Sourced:
         """The column as a number, ``None`` when it says nothing."""
-        return self._read(column, as_number)
+        last = self._is_last(column)
+        return self._read(column, lambda raw: as_number(raw, first=last))
 
     def integer_of(self, column: str) -> Sourced:
-        return self._read(column, as_integer)
+        last = self._is_last(column)
+        return self._read(column, lambda raw: as_integer(raw, first=last))
 
     def text_of(self, column: str) -> Sourced:
         """The column as text.
@@ -461,7 +525,7 @@ def sections(text: str) -> Iterator[Section]:
     for index, line in enumerate(text.splitlines(), start=1):
         if is_comment(line):
             continue
-        if line.startswith("*"):
+        if line.startswith(OPENERS):
             if name is not None:
                 yield Section(name=name, number=number, lines=tuple(held))
             name = _section_name(line)

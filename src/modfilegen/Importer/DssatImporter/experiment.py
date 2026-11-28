@@ -35,6 +35,9 @@ from modfilegen.Importer.provenance import Origin, Sourced
 
 __all__ = [
     "Level",
+    "SoilSiteLevel",
+    "SoilLayerLevel",
+    "WeatherStationLevel",
     "GeneralInformation",
     "Treatment",
     "Cultivar",
@@ -404,6 +407,51 @@ class Treatment(Level):
 
 
 @dataclass(frozen=True)
+class SoilSiteLevel(Level):
+    """The whole-profile properties of a ``.SOL`` entry.
+
+    Three rulers' worth, as one level: the ``*`` line that introduces the
+    profile, ``@SITE``, and ``@ SCOM``. Together they are the soil's site
+    properties, which is how ``dssat_soil_site`` holds them.
+    """
+
+    SECTION: str = "*SOILS"
+    COLUMNS: Tuple[str, ...] = (
+        "ID_SOIL", "SL_SOURCE", "SLTX", "SLDP", "SL_NAME",
+        "SITE", "COUNTRY", "LAT", "LONG", "SCS FAMILY",
+        "SCOM", "SALB", "SLU1", "SLDR", "SLRO", "SLNF", "SLPF",
+        "SMHB", "SMPX", "SMKE",
+    )
+
+
+@dataclass(frozen=True)
+class SoilLayerLevel(Level):
+    """One layer of a ``.SOL`` profile. ``number`` is its depth order."""
+
+    SECTION: str = "*SOILS"
+    COLUMNS: Tuple[str, ...] = (
+        "SLB", "SLMH", "SLLL", "SDUL", "SSAT", "SRGF", "SSKS", "SBDM",
+        "SLOC", "SLCL", "SLSI", "SLCF", "SLNI", "SLHW", "SLHB", "SCEC",
+        "SADC",
+    )
+
+
+@dataclass(frozen=True)
+class WeatherStationLevel(Level):
+    """The header of a ``.WTH``: where the station is and how it measured.
+
+    ``WNDHT`` is the one that matters most: the height the wind was
+    measured at, which STICS calls ``zr``, and whose dictionary default
+    sits below a maize canopy.
+    """
+
+    SECTION: str = "@ INSI"
+    COLUMNS: Tuple[str, ...] = (
+        "INSI", "LAT", "LONG", "ELEV", "TAV", "AMP", "REFHT", "WNDHT",
+    )
+
+
+@dataclass(frozen=True)
 class SoilProfile:
     """One profile of a ``.SOL`` file, keyed by its ``ID_SOIL``.
 
@@ -470,6 +518,13 @@ class WeatherSeries:
     header: Level
     days: Tuple[WeatherDay, ...]
     source_files: Tuple[str, ...] = ()
+    #: Daily values the file wrote and no reader could turn into a number,
+    #: as ``"file:line COLUMN = raw"``. Kept rather than raised, because
+    #: one bad cell must not lose twenty years of weather, and reported
+    #: rather than dropped, because a silent loss is the thing this import
+    #: exists to prevent. The corpus has a handful: an elevation written
+    #: ``-99m``, a longitude ``16.0E``, a wind direction ``WSW``.
+    problems: Tuple[str, ...] = ()
 
     @property
     def years(self) -> Tuple[int, ...]:

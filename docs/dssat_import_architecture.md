@@ -1,9 +1,11 @@
 # `DssatImport`: functional and software architecture
 
-**Status.** Design, plus streams A and B of section 9. Written:
-`fixed_format.py`, `sections.py` and `xfile.py`, which read all 300 X
-files of `dssat-csm-data` into `Experiment` values, and the contract files
-below. The two contract files are written --
+**Status.** Design, plus streams A, B and C of section 9. Written:
+`fixed_format.py`, `sections.py`, `xfile.py`, `solfile.py` and
+`wthfile.py`, which read the whole of `dssat-csm-data` -- 300 X files and
+1818 treatments, 3828 soil profiles over 36 137 layers, and 582 783 daily
+weather rows over 212 stations -- plus the contract files below. Stages 2
+to 5 (judge, map, write, compare) are not written. The two contract files are written --
 `Importer/provenance.py`, `Importer/changeset.py` and
 `Importer/DssatImporter/experiment.py`, with
 `tests/test_importer_contracts.py` as their specification. Nothing else is.
@@ -133,8 +135,8 @@ src/modfilegen/
       fixed_format.py     (1) rulers, field readers, -99, comments -- written
       sections.py         (1) the registry; one parser per section -- written
       xfile.py            (1) text -> Experiment, drives the registry -- written
-      solfile.py          (1) text -> SoilProfile
-      wthfile.py          (1) text -> WeatherSeries
+      solfile.py          (1) text -> SoilProfile -- written
+      wthfile.py          (1) text -> WeatherSeries -- written
       experiment.py       ( ) the IR: Experiment, Treatment, SoilProfile -- written
       applicability.py    (2) what cannot be represented, refused by name
       identity.py         (3) deterministic ids

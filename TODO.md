@@ -63,6 +63,55 @@ and linked to an issue or pull request when one exists.
   daily rows over 1049 files and 212 stations, median 1096 rows per
   station, and a second experiment at the same station adds none of them.
 
+- [x] Stream C is written: `solfile.py` and `wthfile.py`. **The whole
+  corpus reads**: 3828 soil profiles over 36 137 layers from 42 `.SOL`
+  files, and **582 783 daily weather rows over 212 stations** -- which is
+  exactly the row count measured independently, so nothing is being
+  quietly skipped.
+
+  Both are keyed by the thing, not the file, because both are shared
+  between experiments: `find_profile` looks a soil id up across the
+  `.SOL` files, trying the file its first two letters name
+  (`BRPI020001` is in `BR.SOL`) before the rest, and `read_station`
+  reads every `WSTA*.WTH` of a directory into one series.
+
+  Five more findings, on top of stream B's seven:
+
+  1. **A `$` opens a weather title.** 99 of the 1049 weather files write
+     `$WEATHER DATA :` instead of `*WEATHER DATA :`. A reader accepting
+     only `*` found no section in them at all, so 26 stations came back
+     with no header and 157 000 daily rows were missing. Worse, the first
+     fix -- `line[:1] in OPENERS` -- made every **blank** line open a
+     section, because `"" in "*$"` is true in Python; the whole X-file
+     corpus broke on that in one step and the characterisation test
+     caught it.
+  2. **A value with a unit stuck to it.** `-99m` for a missing rainfall,
+     `50.0N` for a latitude, `0.4r` for a dew point: about eleven
+     thousand cells of the weather files. Trailing letters are stripped
+     before converting, so `-99m` reads as absent -- but `WSW` is a wind
+     direction and not a number.
+  3. **A number is sometimes the *first* token.** The last column of a
+     ruler runs to the end of the line, so a note lands in it:
+     `' -99   Wind data from Ames 8 WSW'`, where the last numeric token
+     is the `8` of a sentence. First token for the last column, last
+     token everywhere else -- and both are justified by where the spill
+     can be.
+  4. **`SCS FAMILY`**, the one DSSAT column name holding a space, which a
+     tokeniser splits in two so that `Typic Eutrudox` lands in neither.
+  5. **A `Level` subclass must be a dataclass.** `COLUMNS` and `SECTION`
+     are dataclass fields on `Level`, so a plain subclass assigning them
+     gets a class attribute that `__init__` ignores -- every column then
+     read as undeclared. The soil and weather levels are declared in
+     `experiment.py` as proper frozen dataclasses, which is where they
+     belonged anyway.
+
+  330 cells of the 582 783 are malformed in the corpus itself -- three
+  values jammed into one field with no separator, a sentence in the last
+  column, an inline note -- and they are **recorded** on
+  `WeatherSeries.problems` rather than raised or silently nulled: one bad
+  cell must not lose twenty years of weather, and a silent loss is what
+  this import exists to prevent. 26 stations carry no `@ INSI` header at
+  all and are refused by name, since nothing says where they are.
 - [x] Stream B is written: `sections.py` (a registry, one parser per
   section, so adding a section is an entry and not an edit to a shared
   branch) and `xfile.py` (text to `Experiment`). **All 300 X files of

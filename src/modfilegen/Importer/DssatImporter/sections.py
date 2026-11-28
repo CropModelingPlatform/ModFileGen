@@ -33,8 +33,15 @@ __all__ = [
 #: ``{section name: parser}``. Populated by :func:`register`.
 PARSERS: Dict[str, Callable] = {}
 
-#: ``{section name: Level subclass}``, derived from the IR so that the two
-#: cannot disagree about what a section is called.
+#: The sections of a soil or weather file, which ``solfile.py`` and
+#: ``wthfile.py`` read with layouts of their own: a ``.SOL`` profile is
+#: introduced by a ``*`` line that is itself data and has no ruler, and a
+#: ``.WTH`` has one header and then a year of rows. Neither goes through
+#: this registry.
+NOT_X_FILE = ("*SOILS", "@ INSI")
+
+#: ``{section name: Level subclass}`` for the X file, derived from the IR
+#: so that the two cannot disagree about what a section is called.
 LEVEL_CLASSES: Dict[str, Type[ex.Level]] = {
     klass.SECTION: klass
     for klass in vars(ex).values()
@@ -42,6 +49,7 @@ LEVEL_CLASSES: Dict[str, Type[ex.Level]] = {
     and issubclass(klass, ex.Level)
     and klass is not ex.Level
     and klass.SECTION
+    and klass.SECTION not in NOT_X_FILE
 }
 
 
@@ -180,7 +188,7 @@ def parse_general(section: ff.Section, file: str) -> Mapping[int, ex.Level]:
                 )
 
     for number, line in section.lines:
-        if line.startswith("*"):
+        if line.startswith(ff.OPENERS):
             continue
         if line.lstrip().startswith("@"):
             ruler = ff.Ruler.from_header(line, number)

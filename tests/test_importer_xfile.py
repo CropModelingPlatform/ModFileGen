@@ -251,11 +251,14 @@ def test_a_section_with_no_parser_falls_back_to_numbered_levels():
 
 def test_every_level_class_is_reachable_from_a_section_name():
     """The registry derives its classes from the IR, so the two cannot
-    disagree about what a section is called."""
+    disagree about what a section is called -- for the X file. A `.SOL`
+    profile and a `.WTH` have layouts of their own and their own
+    readers."""
     declared = {
         klass.SECTION for klass in vars(ex).values()
         if isinstance(klass, type) and issubclass(klass, ex.Level)
         and klass is not ex.Level and klass.SECTION
+        and klass.SECTION not in section_parsers.NOT_X_FILE
     }
 
     assert set(section_parsers.LEVEL_CLASSES) == declared
