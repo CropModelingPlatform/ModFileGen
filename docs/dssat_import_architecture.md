@@ -361,7 +361,9 @@ in step over years.
 | `SLNI = organicnstock × fine_earth` | same | same |
 | `fine_earth = 1 − cf / 100` | `dssatsoilconverter:fine_earth_fraction` | `cf = (1 − fine_earth) × 100`, and `SLCF` *is* `cf`, written unchanged |
 | `SH2O` interpolated between `SLLL` and `SDUL` | `dssatxconverter:initial_water_content` | `pct = (SH2O − SLLL) / (SDUL − SLLL) × 100` — **with context** |
-| `WIND = wind × 86.4` | `dssatweatherconverter_v2` | `/ 86.4`, exact up to the printed `%6.0f` |
+| `WIND = wind × 86.4`, printed `%6.0f` | `dssatweatherconverter_v2:_append_weather_rows` | `/ 86.4`. The stored m/s is **not** the original m/s, because DSSAT never held one: `173` km/day becomes 2.002315 m/s, not 2.0. But `2.002315 × 86.4` prints `173` again, so the file regenerates exactly and the run is identical. A loss of representation, not of behaviour. |
+| `DATE = yyddd` from `(year, DOY)` | same | `yyddd` carries two digits of year, so the century is **context**: it comes from the experiment's own years, not from the weather file |
+| `DEWP` from `(Tdewmin + Tdewmax) / 2` when no dew point is given | same | **not invertible**: a mean does not yield its two operands, and `RaClimateD` has no dew-point column. 448 of the 1049 weather files carry a `DEWP` column. |
 | `RESN = round(100 × NFerti, 2)` | `dssatxconverter:writeBlockResidues` | `/ 100`, **lossy by the rounding** |
 | `IDATE = sowingdate + DIrrigation` | `dssatxconverter:writeBlockIrrigationWaterData` | `DIrrigation = doy(IDATE) − sowingdate` — **with context**, the sowing date |
 | `SLDR` from `DrainFAO` through a 7-class table | `dssatsoilconverter:drainage_rate` | **many-to-one**: several classes can share an `SLDR` |
@@ -422,6 +424,34 @@ representable, and the import must say so **before writing anything**:
   place in `MasterInput` at all;
 - a sequence or rotation inside one X file, until the successive import is
   written.
+
+**Weather columns `MasterInput` has no home for.** This is the largest
+single gap, and it is not rare. Counted over the 1049 weather files of
+`dssat-csm-data`:
+
+| column | files | `MasterInput` |
+|---|---|---|
+| `DATE`, `TMAX`, `TMIN` | 1049 | `w_date`, `tmax`, `tmin` |
+| `SRAD` | 1048 | `srad` |
+| `RAIN` | 1046 | `rain` |
+| `WIND` | 459 | `wind`, converted |
+| `DEWP` | 448 | **nothing** |
+| `PAR` | 413 | **nothing** |
+| `RHUM` | 260 | `rhum` |
+| `EVAP` | 235 | **nothing** (`Etppm` is a reference ET, not pan evaporation) |
+
+A regenerated `.WTH` without `DEWP`, `PAR` or `EVAP` does not merely lose a
+column: DSSAT computes those internally instead of reading them, so the run
+changes. Dropping them silently would make the round trip report a
+difference whose cause is the import, which is the one outcome this design
+exists to prevent. So an experiment whose weather carries one of them is
+**refused by name**, with the column and the file in the message, until
+`MasterInput` has somewhere to put it.
+
+`BRPI0202` is unaffected: `BRPI0201.WTH` carries `DATE SRAD TMAX TMIN RAIN`
+and nothing else, which is why it is the right first experiment. Roughly
+half the corpus is not, and the survey will say so rather than importing it
+wrongly.
 
 Each is a named specification in `applicability.py` with its own message,
 its own test, and a `survey()` that reports the whole corpus at once — the

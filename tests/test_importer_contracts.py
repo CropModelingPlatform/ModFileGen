@@ -228,9 +228,11 @@ def test_read_columns_reaches_sub_rows_and_reports_each_once():
 
 
 def test_weather_days_are_not_sourced_field_by_field():
-    """582 783 daily rows over the corpus: one small object per field per
-    day would be tens of millions for no diagnostic gain, since a weather
-    row is copied and never converted. The line is kept all the same."""
+    """Not because a weather row crosses unchanged -- WIND is km/day
+    against m/s and DATE is yyddd -- but because the provenance of a
+    weather value is computable: every day of a series goes through the
+    same rules in the same columns, with no level and no layout that
+    varies, so (file, line, column) is the whole of it."""
     day = ex.WeatherDay(date="02001", line=5, values={"SRAD": 20.1, "RAIN": 0.0})
     series = ex.WeatherSeries(
         station="BRPI",
@@ -240,6 +242,40 @@ def test_weather_days_are_not_sourced_field_by_field():
 
     assert day.line == 5
     assert series.years == (2, 3)
+
+
+def test_a_weather_conversion_is_recorded_once_for_the_whole_series():
+    """The conversions are recorded, just not per day: one entry per rule
+    per series, with the row count and the line range. Per day it would be
+    582 783 entries over the corpus, saying nothing a reader could use."""
+    ledger = pr.Ledger("BRPI0202MZ")
+
+    entry = ledger.record_bulk(
+        rule="weather.wind",
+        target="RAclimateD.wind",
+        rows=365,
+        origin=pr.Origin("Weather/BRPI0201.WTH", 6, "@DATE", "WIND"),
+        last_line=370,
+        conversion=pr.Conversion.INVERTIBLE,
+        inverts="dssatweatherconverter_v2:_append_weather_rows",
+    )
+
+    assert entry.written == 365
+    assert entry.raw == "365 rows, lines 6-370"
+    assert entry.inverts == "dssatweatherconverter_v2:_append_weather_rows"
+    assert len(ledger) == 1
+
+
+def test_the_wind_conversion_loses_representation_and_not_behaviour():
+    """DSSAT holds km/day as a whole number, MasterInput m/s. 173 km/day
+    stores as 2.002315 m/s and not 2.0 -- but it reprints as 173, so the
+    regenerated file is identical and the run cannot differ. That is the
+    difference between losing a representation and losing a behaviour,
+    which is why the round trip compares outputs."""
+    for printed in (1, 173, 500):
+        stored = printed / 86.4
+        assert f"{stored * 86.4:6.0f}".strip() == str(printed)
+    assert 173 / 86.4 != 2.0
 
 
 # --- the change set --------------------------------------------------------

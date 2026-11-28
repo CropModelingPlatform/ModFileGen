@@ -81,10 +81,16 @@ and linked to an issue or pull request when one exists.
     fails loudly instead of resolving to nothing and letting the writer
     fall back to a dictionary default. A declared-but-absent column is a
     different error from an unknown one.
-  * `WeatherDay` is **not** a mapping of `Sourced` values, only a `line`:
-    the corpus is 582 783 daily rows, one object per field per day would
-    be tens of millions of them, and a weather row is copied rather than
-    converted so there is nothing to diagnose.
+  * `WeatherDay` is **not** a mapping of `Sourced` values, only a `line`.
+    The first reason written down was wrong -- a weather row is *not*
+    copied unchanged: `WIND` is km/day against `RaClimateD.wind` in m/s,
+    `DATE` is `yyddd` against a real date, and `DEWP` is derived from
+    `Tdewmin`/`Tdewmax` on the way out. The real reason is that the
+    provenance of a weather value is computable: every day of a series
+    goes through the same rules in the same columns, with no level and no
+    layout that varies, so `(file, line, column)` is the whole of it. The
+    conversions are recorded once per series by `Ledger.record_bulk`,
+    with the row count and the line range, instead of 582 783 times.
   * `ChangeSetBuilder.build()` runs the coverage check and refuses an
     import that read a column it never declared -- before anything is
     written.
@@ -95,6 +101,21 @@ and linked to an issue or pull request when one exists.
   Also a real defect caught by its own test: `Experiment.level_for`'s
   error message called `points_at('N')`, and `N` is not a pointer, so the
   dangling-pointer diagnostic raised the wrong error.
+- [ ] **Roughly half the corpus cannot be round-tripped until
+  `MasterInput` can hold three weather columns.** Counted over the 1049
+  weather files of `dssat-csm-data`: `DEWP` in 448, `PAR` in 413, `EVAP`
+  in 235, and none of the three has anywhere to go (`Etppm` is a
+  reference ET, not pan evaporation). A regenerated `.WTH` without them
+  does not merely lose a column -- DSSAT computes those internally
+  instead of reading them, so the run changes, and the round trip would
+  report a difference caused by the import.
+
+  So for now such an experiment is refused by name, with the column and
+  the file in the message. `BRPI0202` is unaffected: `BRPI0201.WTH`
+  carries `DATE SRAD TMAX TMIN RAIN` and nothing else, which is part of
+  why it is the right first experiment. Giving `RaClimateD` the three
+  columns is a later migration, and it is a real schema question rather
+  than an import one -- STICS and APSIM would want them too.
   Its section 7 is the one to read before writing a mapping rule: some
   values do not cross unchanged, and **the inverse is derived from the
   export, not from the agronomy**. Every mapping rule names in its

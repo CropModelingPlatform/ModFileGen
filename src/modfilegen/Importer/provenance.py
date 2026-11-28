@@ -252,6 +252,46 @@ class Ledger:
         self.entries.append(entry)
         return entry
 
+    def record_bulk(
+        self,
+        rule: str,
+        target: str,
+        rows: int,
+        origin: Origin,
+        last_line: Optional[int] = None,
+        parameter: Optional[str] = None,
+        conversion: Conversion = Conversion.DIRECT,
+        inverts: Optional[str] = None,
+    ) -> LedgerEntry:
+        """Record one rule applied to many rows, as a single entry.
+
+        For the weather, where a conversion -- ``WIND`` from km/day to m/s,
+        ``DATE`` from ``yyddd`` -- runs on every day of a series. Recording
+        it per day would add 582 783 entries over the corpus and say
+        nothing a reader could use; recording it once, with the row count
+        and the line range, says exactly as much.
+
+        ``written`` is the row count, and ``raw`` the range of lines, so an
+        entry of this kind is recognisable as a bulk one rather than
+        looking like a value.
+        """
+        span = f"lines {origin.line}" + (
+            f"-{last_line}" if last_line is not None else ""
+        )
+        entry = LedgerEntry(
+            experiment=self.experiment,
+            rule=rule,
+            target=target,
+            parameter=parameter,
+            raw=f"{rows} rows, {span}",
+            written=rows,
+            origins=(origin,),
+            conversion=conversion,
+            inverts=inverts,
+        )
+        self.entries.append(entry)
+        return entry
+
     def declare(
         self,
         section: str,

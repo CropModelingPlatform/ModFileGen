@@ -421,12 +421,25 @@ class WeatherDay:
     """One daily row of a ``.WTH``.
 
     Deliberately **not** a mapping of
-    :class:`~modfilegen.Importer.provenance.Sourced` values. The weather of
-    the whole ``dssat-csm-data`` corpus is 582 783 daily rows; one small
-    object per field per day would be tens of millions of them for no
-    diagnostic gain, because a weather row is copied, never converted. The
-    file and the line are enough provenance, and ``line`` is kept here so
-    that a bad row can still be pointed at.
+    :class:`~modfilegen.Importer.provenance.Sourced` values -- but not
+    because a weather row crosses unchanged. It does not: ``WIND`` is
+    km/day against ``RaClimateD.wind`` in m/s, ``DATE`` is ``yyddd``
+    against a real date, and ``DEWP`` is derived from ``Tdewmin`` and
+    ``Tdewmax`` on the way out (architecture, section 7).
+
+    The reason is that the provenance of a weather value is *computable*
+    and carries no information a ``Sourced`` would add. Every day of a
+    series goes through the same handful of rules, in the same columns, with
+    no level and no layout that varies from row to row, so ``(file, line,
+    column)`` -- which :attr:`line` and the series' header already give --
+    is the whole of it. An X-file field is the opposite case: its section,
+    its level and its column all vary, which is why those are ``Sourced``.
+
+    The conversions are still recorded, once per series rather than once
+    per day, through
+    :meth:`~modfilegen.Importer.provenance.Ledger.record_bulk`. 582 783
+    daily rows over the corpus is a size at which per-value entries would
+    make the ledger unreadable and tell nobody anything.
     """
 
     date: str

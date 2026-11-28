@@ -204,8 +204,11 @@ operations are namespaced per experiment; soils, stations and weather are
 deliberately shared, and a shared row that already exists with different
 values is refused rather than overwritten.
 
-**Section 7**: some values do not cross unchanged, and **the import must
-invert the conversion the export actually performs**, which is why every
+**Section 7**: some values do not cross unchanged -- including a weather
+row, which is the one place it is easy to assume otherwise: `WIND` is
+km/day against `RaClimateD.wind` in m/s, `DATE` is `yyddd`, and `DEWP` is
+derived from `Tdewmin`/`Tdewmax`. **The import must invert the conversion
+the export actually performs**, which is why every
 mapping rule names the export function it inverts and is paired with a
 contract test. Three things in there are easy to get wrong: the five
 fine-earth soil conversions all need `SLCF` read first, so the mapping is
@@ -215,7 +218,15 @@ and a handful of conversions are not invertible at all --
 `simple` soil written as two layers. Those are a loss of representation,
 not of behaviour, so the round trip still passes -- the comparison is on
 outputs, at `abs(a - b) <= 1e-4 * max(1.0, abs(a), abs(b))`, with
-integer-valued variables compared exactly.
+integer-valued variables compared exactly. `WIND` is the clearest case:
+173 km/day stores as 2.002315 m/s and not 2.0, because DSSAT never held a
+value in m/s -- and it reprints as 173, so the file regenerates exactly.
+
+**What blocks half the corpus**: `DEWP`, `PAR` and `EVAP` have no column
+in `RaClimateD`, and they appear in 448, 413 and 235 of the 1049 weather
+files. DSSAT computes them internally when they are absent, so dropping
+them changes the run; such an experiment is refused by name until the
+schema has somewhere to put them.
 
 **Which default, of the two.** `Variables` carries
 `Default_Value_Datamill` and `defaultValueOtherSource`, and **the other
