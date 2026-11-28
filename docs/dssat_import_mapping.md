@@ -482,11 +482,10 @@ difference would be ours.
 
 ## The order of work
 
-1. **Wire the export to the overrides**, table by table, starting with the
-   ones `BRPI0202` needs: planting details, the simulation controls that are
-   not yet covered, the soil site and layer tables, and the weather site.
-   Each is a `TargetTable` added to the overridable set plus a prefetch in
-   the parent.
+1. ~~**Wire the export to the overrides**~~ -- done, at all five levels:
+   the planting details, every `SIMULATION CONTROLS` sub-block, the soil
+   site and layer tables, the weather site, the four operation families
+   and the initial conditions.
 2. ~~**Extend `InitialConditions`**~~ -- done:
    `InitialConditionsParameterOverrides`, keyed by `idIni`, carries
    `PRCROP`, `IDAYIC`, `ICRES`, `ICREN`, `ICRIP` and `ICRID`. It has no
@@ -499,9 +498,21 @@ difference would be ours.
    plus every field of `dssat_x_initial_condition` per `idIni`.
    `prefetch_operation_levels` runs in the parent at both call sites and
    costs nothing while the tables are empty.
-4. **Write the import** for one experiment, storing only what differs from
-   the dictionary defaults.
+4. ~~**Write the import**~~ -- done for `BRPI0202`: `agriscale import`
+   reads the X file, its soil and all of its weather, and writes 440 rows
+   and 136 overrides in one transaction, storing only what differs from
+   the resolved dictionary defaults. See
+   `docs/dssat_import_architecture.md` for how it is organised, and
+   `docs/source/command_line.rst` for how to run it.
 5. **Compare the two runs' output variables**, not their input files.
+   **Not built.** Until it is, nothing checks that an imported experiment
+   regenerates the file it came from, which is the whole point -- so this
+   is the next thing to write, before any more mapping rules are added.
+
+   The guard that belongs with it is the applicability check: an
+   experiment DSSAT can express and `MasterInput` cannot should be refused
+   by name before anything is read, instead of failing somewhere inside
+   the mapping.
 
 `BRPI0202` stays the right first experiment: its soil analysis is empty and
 its residues are zero, so two gaps do not bite, while its three-layer

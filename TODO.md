@@ -116,6 +116,26 @@ and linked to an issue or pull request when one exists.
   irrigation at +3 days of 7 mm, `BRPI020001`'s three layers back on
   fine earth at 17.0 and 28.0 %, and the coverage report at 89 mapped, 32
   equal-to-default, 79 not-applicable, 105 dropped.
+- [x] `agriscale import` is testable on Windows before the round trip
+  exists, and that is checked rather than assumed.
+  `tests/test_import_portability.py` builds a tree shaped like
+  `C:\DSSAT48` -- `Soil\` and `Weather\` beside the crop directory,
+  which is the layout DSSAT itself installs, so the defaults need no
+  options -- writes every file with CRLF and the DOS `0x1A` end-of-file
+  byte, and imports it. The values come out identical to a Unix-ending
+  file, because CRLF and `0x1A` are plumbing and not data.
+
+  Two things make it portable and both are deliberate: every read names
+  UTF-8 with replacement explicitly, since the platform default on
+  Windows is cp1252 and a cp1252 byte in a `*NOTES` publication list
+  would raise there and not here -- the worst kind of difference -- and
+  **no engine is involved**, so the command works on a locked-down
+  machine before anything is installed. `agriscale fixture` provides the
+  `MasterInput` to import into.
+
+  Documented in `docs/source/command_line.rst`, with the `bat` and `bash`
+  forms, what the coverage line means, and the note that the comparison
+  does not exist yet so the output should be read rather than trusted.
 - [ ] The two stages still missing, and what each one blocks.
   **`applicability.py`** (stage 2): an experiment DSSAT can express and
   `MasterInput` cannot currently fails somewhere inside the mapping

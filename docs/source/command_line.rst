@@ -199,3 +199,87 @@ would report every file as changed.
 
 No manifest is written for a failed run. A partial listing that looks like a
 result is worse than none.
+
+Importing a DSSAT experiment
+----------------------------
+
+``agriscale import`` goes the other way: it reads a real DSSAT experiment
+into a ``MasterInput`` database, so that the export can regenerate it and
+the two runs can be compared. **No model engine is needed** -- it reads
+files and writes rows -- so it is the one command that works on a
+locked-down machine before anything has been installed.
+
+.. code-block:: bat
+
+    agriscale fixture --out data
+    agriscale import C:\DSSAT48\Maize\BRPI0202.MZX ^
+        --master-input data\masterinput.db ^
+        --models-dictionary data\modelsdictionary.db ^
+        --ledger BRPI0202.jsonl
+
+.. code-block:: bash
+
+    agriscale import ~/dssat-csm-data/Maize/BRPI0202.MZX \
+        --master-input data/masterinput.db \
+        --models-dictionary data/modelsdictionary.db \
+        --ledger BRPI0202.jsonl
+
+The soil and the weather come from ``Soil/`` and ``Weather/`` beside the
+crop directory, which is the layout DSSAT itself installs -- so a DSSAT
+installation needs no extra download. ``--soil`` and ``--weather`` point
+elsewhere when they are elsewhere.
+
+What it prints
+~~~~~~~~~~~~~~
+
+::
+
+    BRPI0202MZ  MAIZE IRRIGATED AND RAINFALL
+      8 treatments, 440 rows, 136 overrides
+           365  RAclimateD
+            72  CropManagementParameterOverrides
+            ...
+      coverage: 89 mapped, 32 equal-to-default, 79 not-applicable, 105 dropped
+
+The coverage line is the part worth reading. Every column of every section
+the reader saw ends in one of four states, and an import that read a column
+it could not account for **fails** rather than dropping it: ``mapped``
+reached the database, ``equal-to-default`` was read and deliberately not
+stored because it matches what the model would do anyway, ``not-applicable``
+was absent or ``-99``, and ``dropped`` was discarded on purpose, with a
+reason. That is what makes a quietly incomplete import impossible.
+
+``--ledger`` writes one JSON object per value, naming the rule that put it
+there and the file and line it came from::
+
+    {"kind": "write", "rule": "planting.ppoe", "parameter": "PLTPOP",
+     "written": "5", "origin": "BRPI0202.MZX:79 *PLANTING DETAILS PPOE lvl 1"}
+
+So when a regenerated run differs from the original, the question "which
+number, from which line, through which rule" has a mechanical answer.
+
+What it refuses
+~~~~~~~~~~~~~~~
+
+Nothing is written unless everything can be, and two refusals are worth
+knowing because both are deliberate:
+
+* **an experiment already imported.** Ids are deterministic, so a
+  re-import lands on the same rows -- which would destroy whatever was
+  edited by hand since. ``--replace`` is the explicit way through.
+* **a shared soil or station that disagrees.** A soil profile and a
+  weather station are shared between experiments on purpose, since a DSSAT
+  soil id is already namespaced by institute and site. If one is already
+  present with different values, another experiment depends on it, so the
+  import stops and names the columns that differ.
+
+``--dry-run`` reads, maps and reports without writing, which is the safe
+way to see what an experiment would become.
+
+.. note::
+
+   The comparison the import exists for is not built yet: nothing checks
+   that an imported experiment regenerates the file it came from. Until it
+   is, ``agriscale import`` is useful for reading an experiment into the
+   database and for the provenance it reports, and its output should be
+   read rather than trusted.

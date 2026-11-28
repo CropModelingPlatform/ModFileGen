@@ -198,6 +198,12 @@ exists for -- run, import, export, run, compare at 1e-4 -- so **nothing
 yet checks that an imported experiment regenerates the file it came
 from.** That is the next thing to build, before adding more mapping rules.
 
+It needs no engine, so it is the one command a student on a locked-down
+Windows machine can try first, against their own `C:\DSSAT48` --
+`agriscale fixture` gives them the `MasterInput` to import into, and
+`tests/test_import_portability.py` holds the CRLF, the DOS `0x1A` and the
+cp1252 byte that machine will hand it.
+
 Where to look: `Importer/DssatImporter/mapping.py` holds `CHAMPS`, which is
 the file-column-to-Champ map and the only place it exists for the import;
 `defaults.py` holds the delta rule and asks `ParameterResolver` rather than
