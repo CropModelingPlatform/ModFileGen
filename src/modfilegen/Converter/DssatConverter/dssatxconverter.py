@@ -571,6 +571,64 @@ def initial_water_content(slll, sdul, available_water_percent):
     return float(slll) + fraction * (float(sdul) - float(slll))
 
 
+#: The per-layer initial conditions of a simulation, if it has any.
+_INITIAL_LAYERS = """
+    SELECT InitialConditionsLayers.NumLayer,
+           InitialConditionsLayers.Ldown,
+           InitialConditionsLayers.WStockinit,
+           InitialConditionsLayers.Ninit,
+           InitialConditionsLayers.NH4initf
+    FROM InitialConditionsLayers
+    JOIN SimUnitList
+         ON SimUnitList.idIni = InitialConditionsLayers.idIni
+    WHERE SimUnitList.idsim = ?
+    ORDER BY InitialConditionsLayers.NumLayer
+"""
+
+
+def initial_condition_layers(master_input_connection, idsim):
+    """The rows of ``InitialConditionsLayers`` for this simulation.
+
+    Empty when the simulation has none, which every database had until an
+    import wrote some: this writer read ``InitialConditions`` alone and
+    applied its one water content to every soil layer. A profile wet at
+    the top and drier below came out uniform -- 0.254, 0.264, 0.256 where
+    the experiment said 0.25, 0.25, 0.26 -- and the water balance moved
+    with it, 26 mm of soil evaporation over a season.
+    """
+    if master_input_connection is None or idsim is None:
+        return []
+    try:
+        rows = master_input_connection.execute(
+            _INITIAL_LAYERS, (idsim,)
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [
+        {
+            "NumLayer": row[0], "Ldown": row[1], "WStockinit": row[2],
+            "Ninit": row[3], "NH4initf": row[4],
+        }
+        for row in rows
+    ]
+
+
+def initial_at(layers, depth):
+    """The initial-conditions layer holding ``depth``, or ``None``.
+
+    Matched by depth rather than by index, because the initial conditions
+    and the soil are layered separately and need not line up -- which is
+    what a reader of the two does.
+    """
+    if not layers or depth is None:
+        return None
+    for layer in layers:
+        bottom = layer.get("Ldown")
+        if bottom is not None and float(bottom) >= float(depth):
+            return layer
+    return layers[-1]
+
+
 def writeBlockInitialConditionData(
     dssat_tableName,
     idsim,
@@ -590,6 +648,7 @@ def writeBlockInitialConditionData(
                 ((Soil INNER JOIN SimUnitList ON Lower(Soil.IdSoil) = Lower(SimUnitList.idsoil)) LEFT JOIN SoilLayers ON Lower(Soil.IdSoil) = Lower(SoilLayers.idsoil))
                 ON InitialConditions.idIni = SimUnitList.idIni Where IdSim ='%s' Order by NumLayer;"""%(idsim)
     dataTable = pd.read_sql_query(fetchAllQuery, MI_Connection)
+    initial_layers = initial_condition_layers(MI_Connection, idsim)
     fileContent = ""
     fileContent += siteColumnsHeader + "\n"
     has_nh4initf = "NH4initf" in dataTable.columns
@@ -628,9 +687,16 @@ def writeBlockInitialConditionData(
                 "dssat", LAYER_TABLE, "sdul", id_soil, layer=layer_number
             ):
                 sdul = float(parameters["sdul"])
-        return initial_water_content(
-            slll, sdul, dataTable["WStockinit"].values[row_index]
+        # The layer's own water content when the database has one, and
+        # the set's single value when it does not.
+        layer = initial_at(initial_layers, dataTable["Ldown"].values[row_index]
+                           if "Ldown" in dataTable else None)
+        available = (
+            layer["WStockinit"] if layer is not None
+            and layer.get("WStockinit") is not None
+            else dataTable["WStockinit"].values[row_index]
         )
+        return initial_water_content(slll, sdul, available)
 
     if simple:
         for i in range(2):
@@ -1729,6 +1795,20 @@ def writeBlockManagement(
     
 
 
+def output_switch(overrides, champ, fallback):
+    """An output switch: the override when there is one, else ``fallback``.
+
+    ``overrides`` holds only the parameters a row actually names, so
+    ``champ in overrides`` is "somebody asked for this". Without one the
+    ``--daily-output`` flag decides, as it always has.
+    """
+    if overrides:
+        value = overrides.get(champ.casefold())
+        if value is not None:
+            return str(value).strip()
+    return fallback
+
+
 def writeBlockoutputs(
     dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection,
     dailyoutput, overrides=None,
@@ -1751,24 +1831,33 @@ def writeBlockoutputs(
     fileContent += v_fmt_simulation["SUMRY"].format(Dv.strip())
     Dv = dictionary_or_override(DT, overrides, "FROP")
     fileContent += v_fmt_simulation["FROPT"].format(int(Dv))
-    Dv = dictionary_or_override(DT, overrides, "IDETG")
-    fileContent += v_fmt_simulation["GROUT"].format(daily)#format(Dv.strip())
-    Dv = dictionary_or_override(DT, overrides, "IDETC")
-    fileContent += v_fmt_simulation["CAOUT"].format(daily)#format(Dv.strip())
-    Dv = dictionary_or_override(DT, overrides, "IDETG")
-    fileContent += v_fmt_simulation["WAOUT"].format(daily)#format(Dv.strip())
-    Dv = dictionary_or_override(DT, overrides, "IDETN")
-    fileContent += v_fmt_simulation["NIOUT"].format(daily)#format(Dv.strip())
-    Dv = dictionary_or_override(DT, overrides, "IDETP")
-    fileContent += v_fmt_simulation["MIOUT"].format(daily)#format(Dv.strip())
-    Dv = dictionary_or_override(DT, overrides, "IDETD")
-    fileContent += v_fmt_simulation["DIOUT"].format(daily)#format(Dv.strip())
-    Dv = dictionary_or_override(DT, overrides, "IDETG")
-    fileContent += v_fmt_simulation["VBOSE"].format("N")#format(Dv.strip())
-    Dv = dictionary_or_override(DT, overrides, "IDETC")
-    fileContent += v_fmt_simulation["CHOUT"].format(daily)#format(Dv.strip())
-    Dv = dictionary_or_override(DT, overrides, "IDETG")
-    fileContent += v_fmt_simulation["OPOUT"].format(Dv.strip()) + "\n"
+    # Each switch reads **its own** Champ. Four read another's -- WAOUT
+    # read IDETG, and VBOSE, CHOUT and OPOUT read IDETG or IDETC -- which
+    # went unnoticed because the value was computed and then thrown away:
+    # the seven daily switches were written from the --daily-output flag
+    # and VBOSE was hard-coded. An override of IDETC did nothing, and one
+    # of IDETG would have moved four columns at once.
+    #
+    # The flag still decides by default, so no existing run changes. An
+    # explicit override now takes effect, which is what lets an imported
+    # experiment ask for the outputs it asked for -- CO2EM comes back as a
+    # number instead of 0.0 only when CAOUT is Y.
+    for column, champ, fallback in (
+        ("GROUT", "IDETG", daily),
+        ("CAOUT", "IDETC", daily),
+        ("WAOUT", "IDETW", daily),
+        ("NIOUT", "IDETN", daily),
+        ("MIOUT", "IDETP", daily),
+        ("DIOUT", "IDETD", daily),
+        ("VBOSE", "VBOSE", "N"),
+        ("CHOUT", "CHOUT", daily),
+    ):
+        fileContent += v_fmt_simulation[column].format(
+            output_switch(overrides, champ, fallback)
+        )
+    fileContent += v_fmt_simulation["OPOUT"].format(
+        dictionary_or_override(DT, overrides, "OPOUT").strip()
+    ) + "\n"
     return fileContent
 
 

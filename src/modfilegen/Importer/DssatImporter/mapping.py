@@ -118,6 +118,23 @@ CONTROL_CHAMPS: Mapping[str, Tuple[str, str]] = {
     "FERTI": ("dssat_x_simulation_management", "IFERI"),
     "RESID": ("dssat_x_simulation_management", "IRESI"),
     "HARVS": ("dssat_x_simulation_management", "IHARI"),
+    # The outputs an experiment asked for. They change what Summary.OUT
+    # carries rather than what is simulated -- CO2EM came back as 0.0
+    # because CAOUT was not asked for -- so a round trip that ignored
+    # them reported dozens of differences that were nobody's fault.
+    "FNAME": ("dssat_x_simulation_outputs", "IOX"),
+    "OVVEW": ("dssat_x_simulation_outputs", "IDETO"),
+    "SUMRY": ("dssat_x_simulation_outputs", "IDETS"),
+    "FROPT": ("dssat_x_simulation_outputs", "FROP"),
+    "GROUT": ("dssat_x_simulation_outputs", "IDETG"),
+    "CAOUT": ("dssat_x_simulation_outputs", "IDETC"),
+    "WAOUT": ("dssat_x_simulation_outputs", "IDETW"),
+    "NIOUT": ("dssat_x_simulation_outputs", "IDETN"),
+    "MIOUT": ("dssat_x_simulation_outputs", "IDETP"),
+    "DIOUT": ("dssat_x_simulation_outputs", "IDETD"),
+    "VBOSE": ("dssat_x_simulation_outputs", "VBOSE"),
+    "CHOUT": ("dssat_x_simulation_outputs", "CHOUT"),
+    "OPOUT": ("dssat_x_simulation_outputs", "OPOUT"),
 }
 
 #: Which DSSAT model family grows a crop, so that the export can find the
@@ -829,6 +846,36 @@ class _Mapper:
             )
         return days
 
+    def simulation_start(self, controls, sowing_year, sowing_doy):
+        """When the simulation begins: ``(year, day of year)``.
+
+        From ``SDATE`` of ``*SIMULATION CONTROLS``, which is what DSSAT
+        reads, and from the sowing date only when the experiment declares
+        no start. The two are not the same: ``BRPI0202`` starts twelve
+        days before it sows, so the soil water has time to settle.
+        """
+        declared = controls.get("SDATE") if controls is not None else None
+        if declared is not None:
+            self.mapped("*SIMULATION CONTROLS", "SDATE")
+            try:
+                return cv.yyddd_to_date(declared)
+            except ValueError:
+                pass
+        return sowing_year, sowing_doy
+
+    def simulation_end(self, sowing_year, sowing_doy, days):
+        """When the simulation ends, from the sowing date and ``DHarvest``.
+
+        The day the season closes, rolled into the following year when the
+        duration runs past December -- which a crop sown late does.
+        """
+        if sowing_year is None or sowing_doy is None:
+            return sowing_year, 365
+        end = date(sowing_year, 1, 1) + timedelta(
+            days=sowing_doy - 1 + int(days or 0)
+        )
+        return end.year, end.timetuple().tm_yday
+
     def treatment(self, treatment: ex.Treatment) -> None:
         """One treatment: a management, its policies and one simulation."""
         management_id = identity.management(
@@ -847,6 +894,7 @@ class _Mapper:
         self.start_year = start_year
 
         harvest = self.x.level_for(treatment, "MH")
+        harvest_days = self.harvest_days(harvest)
         codes = self.policies(treatment, management_id)
         self.add("CropManagement", {
             "idMangt": management_id,
@@ -857,7 +905,7 @@ class _Mapper:
             ) if cultivar_level else None,
             "sdens": _number(planting, "PPOP"),
             "sowingdate": self.sowing_doy,
-            "DHarvest": self.harvest_days(harvest),
+            "DHarvest": harvest_days,
             **codes,
         }, ("idMangt", "SeasonOrder", "PlantOrder"))
         self.mapped("*PLANTING DETAILS", "PDATE", "PPOP")
@@ -894,6 +942,12 @@ class _Mapper:
                         "outside the five dssat_x_simulation_* tables",
                     )
 
+        # The simulation starts when *SIMULATION CONTROLS says, not when
+        # the crop is sown. BRPI0202 starts on day 60 and sows on 72, and
+        # taking the sowing date as the start lost twelve days of soil
+        # water: the round trip reported 26 mm less soil evaporation
+        # (ESCM 123 against 97) and a season's water balance with it.
+        start = self.simulation_start(controls, start_year, self.sowing_doy)
         point_id = soil_id = None
         if field is not None:
             station = field.get("WSTA")
@@ -917,14 +971,17 @@ class _Mapper:
             if field else None,
         ) if initial else None
         if point_id and start_year:
+            end_year, end_day = self.simulation_end(
+                start_year, self.sowing_doy, harvest_days,
+            )
             self.add("SimUnitList", {
                 "idsim": identity.simulation(
                     point_id, start_year, management_id,
                 ),
-                "StartYear": start_year,
-                "StartDay": self.sowing_doy,
-                "EndYear": start_year,
-                "EndDay": 365,
+                "StartYear": start[0],
+                "StartDay": start[1],
+                "EndYear": end_year,
+                "EndDay": end_day,
                 "idPoint": point_id,
                 "idMangt": management_id,
                 "idsoil": soil_id,

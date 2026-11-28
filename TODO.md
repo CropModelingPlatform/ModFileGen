@@ -214,13 +214,71 @@ and linked to an issue or pull request when one exists.
   field -- so this changes what is *reported*, not what is simulated.
   Differences on `BRPI0202` went from 330 to 306.
 
-- [ ] What the round trip still reports on `BRPI0202`, in order of size.
-  `CO2EM 113.6 -> 0.0`, which points at the organic-matter method.
-  `DRCM 45 -> 35`, `ESCM 123 -> 97`, `ETCM 306 -> 281`: the water
-  balance, drainage and soil evaporation together, so a soil-site value
-  or the initial water. `NIAM 19 -> 16`. `HWAM 4329 -> 4349` is 0.46 %
-  and is a consequence rather than a cause -- chase the water balance
-  first. Each has a name now, which is what stage 5 was for.
+- [x] Two more defects, and the water balance now agrees to a millimetre.
+  Differences on `BRPI0202` went 330 → 306 → 299 → **259**.
+
+  **The export never read `InitialConditionsLayers`.**
+  `writeBlockInitialConditionData` selected `InitialConditions` alone and
+  applied its one water content to every soil layer, so a profile wet at
+  the top and drier below came out uniform -- 0.254, 0.264, 0.256 where
+  the experiment said 0.25, 0.25, 0.26. `initial_condition_layers` and
+  `initial_at` now read the per-layer rows and match them to the soil
+  **by depth**, because the two are layered separately and need not line
+  up. A database with no such rows behaves exactly as before.
+
+  **The import started the simulation at sowing.** `BRPI0202` starts on
+  day 60 and sows on 72, and taking the sowing date as the start lost
+  twelve days of soil water: 26 mm of soil evaporation over the season
+  (`ESCM` 123 against 97). `SDATE` of the simulation controls decides,
+  and the sowing date is the fallback. `SimUnitList` also gets a real end
+  now -- sowing plus `DHarvest`, rolled into the following year when the
+  season runs past December -- instead of day 365.
+
+  After both: `ESCM` agrees, `ETCM` is 306 against 305 and `EPCP` 183.0
+  against 182.5. The soil itself already round-tripped exactly, value for
+  value, which the comparison is what showed.
+
+- [x] A sixth defect in the export, in the OUTPUTS block: **four of the
+  thirteen switches read another switch's Champ.** `WAOUT` read `IDETG`,
+  and `VBOSE`, `CHOUT` and `OPOUT` read `IDETG` or `IDETC`. It went
+  unnoticed because the value was computed and then thrown away -- the
+  seven daily switches are written from the `--daily-output` flag and
+  `VBOSE` was hard-coded `N`, with `#format(Dv.strip())` left in the
+  source as the trace of the intent. So an override of `IDETC` did
+  nothing and one of `IDETG` would have moved four columns at once. Each
+  switch now reads its own Champ, an explicit override takes effect, and
+  the flag still decides by default -- so no existing run changes, and
+  the fixture's four crop-seasons give 0.019, 0.269, 0.018, 0.043 as
+  ever.
+
+- [ ] **A decision for the user, and the last structural difference.**
+  `CO2EM 113.6 -> 0.0` is not a simulation difference: the experiment
+  asks for `CAOUT = Y` and the regenerated file writes `N`, so DSSAT
+  reports 0. But `CAOUT = Y` **is** the dictionary's resolved default for
+  `IDETC`, so the delta rule writes no override -- and the writer's
+  fallback is not the default, it is the `--daily-output` flag. The two
+  diverge, and that breaks the invariant everything else rests on: *the
+  dictionary default is what you get when nothing says otherwise*.
+
+  Three ways out, and the choice is not mine because each has a cost:
+
+  * **(a) leave it.** An experiment asking for an output that happens to
+    equal the dictionary default cannot be expressed, and the round trip
+    keeps reporting these as differences. Cheapest, least honest.
+  * **(b) make the dictionary default the fallback and let
+    `--daily-output` force on.** Correct by design, but `IDETG`, `IDETC`,
+    `IDETW`, `IDETN` and `VBOSE` all resolve to `Y`, so **every** run
+    would start writing `PlantGro.OUT` and its siblings -- disk, time,
+    and a changed run manifest.
+  * **(c) set the daily switches' dictionary defaults to `N`**, so the
+    dictionary describes what ModFileGen actually does. Then an
+    experiment asking for `Y` produces an override and everything is
+    consistent, at no cost to any run. But the dictionary is meant to
+    describe the *model's* defaults, and these came from datamill.
+
+  My own preference is (c) with the provenance documented in the
+  migration, but (b) is the one that needs no argument about what a
+  dictionary is for.
 
 - [ ] The driver and the guard that are still missing.
   **`applicability.py`** (stage 2): an experiment DSSAT can express and
