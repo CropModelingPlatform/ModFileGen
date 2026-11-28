@@ -63,6 +63,38 @@ and linked to an issue or pull request when one exists.
   daily rows over 1049 files and 212 stations, median 1096 rows per
   station, and a second experiment at the same station adds none of them.
 
+- [x] The two contract files of the import are written, which is what
+  unblocks the six parallel work streams:
+  `src/modfilegen/Importer/provenance.py` (`Origin`, `Sourced[T]`,
+  `Conversion`, `Coverage`, `Ledger`),
+  `src/modfilegen/Importer/changeset.py` (`Row`, `OverrideRow`,
+  `OverrideLevel`, `ChangeSet`, `ChangeSetBuilder`) and
+  `src/modfilegen/Importer/DssatImporter/experiment.py` (`Level` and one
+  class per X-file section, `Treatment`, `SoilProfile`, `WeatherSeries`,
+  `Experiment`). `tests/test_importer_contracts.py` is their
+  specification, 26 tests.
+
+  Four decisions were made while writing them, and each is tested:
+
+  * a `Level` declares its columns once in `COLUMNS` and refuses an
+    undeclared one at construction *and* on access, so `PPEO` for `PPOE`
+    fails loudly instead of resolving to nothing and letting the writer
+    fall back to a dictionary default. A declared-but-absent column is a
+    different error from an unknown one.
+  * `WeatherDay` is **not** a mapping of `Sourced` values, only a `line`:
+    the corpus is 582 783 daily rows, one object per field per day would
+    be tens of millions of them, and a weather row is copied rather than
+    converted so there is nothing to diagnose.
+  * `ChangeSetBuilder.build()` runs the coverage check and refuses an
+    import that read a column it never declared -- before anything is
+    written.
+  * `Row.differs_from` compares numbers as numbers, because SQLite will
+    hand back `"0.13"` for a REAL column and a textual comparison would
+    invent a difference in a shared soil.
+
+  Also a real defect caught by its own test: `Experiment.level_for`'s
+  error message called `points_at('N')`, and `N` is not a pointer, so the
+  dangling-pointer diagnostic raised the wrong error.
   Its section 7 is the one to read before writing a mapping rule: some
   values do not cross unchanged, and **the inverse is derived from the
   export, not from the agronomy**. Every mapping rule names in its

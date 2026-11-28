@@ -1,6 +1,9 @@
 # `DssatImport`: functional and software architecture
 
-**Status.** Design, not code. Nothing in this document is implemented yet.
+**Status.** Design. The two contract files are written --
+`Importer/provenance.py`, `Importer/changeset.py` and
+`Importer/DssatImporter/experiment.py`, with
+`tests/test_importer_contracts.py` as their specification. Nothing else is.
 It fixes the decisions that are expensive to change later, so that several
 people can write different parts at the same time without colliding, and so
 that the result can be maintained by someone who was not there.
@@ -129,14 +132,14 @@ src/modfilegen/
       xfile.py            (1) text -> Experiment (drives the registry)
       solfile.py          (1) text -> SoilProfile
       wthfile.py          (1) text -> WeatherSeries
-      experiment.py       ( ) the IR: Experiment, Treatment, SoilProfile...
+      experiment.py       ( ) the IR: Experiment, Treatment, SoilProfile -- written
       applicability.py    (2) what cannot be represented, refused by name
       identity.py         (3) deterministic ids
       defaults.py         (3) the DefaultOracle: the delta rule
       conversions.py      (3) one inverse per export conversion, pure
       mapping.py          (3) Experiment -> ChangeSet
-    changeset.py          ( ) ChangeSet, Row, OverrideRow, Ledger
-    provenance.py         ( ) Sourced[T], the ledger and its report
+    changeset.py          ( ) ChangeSet, Row, OverrideRow, builder -- written
+    provenance.py         ( ) Sourced[T], the ledger and its report -- written
     repository.py         (4) write a ChangeSet, one transaction
   roundtrip.py            (5) the driver and the comparison
 ```
@@ -150,8 +153,10 @@ The arrow of dependency points **one way only**:
                                            defaults  (reads ModelsDictionary)
 ```
 
-- `experiment.py` and `changeset.py` import nothing of ours. They are the
-  contract, and they are where a reviewer looks first.
+- `experiment.py` and `changeset.py` import nothing of ours but
+  `provenance`, which is itself a leaf. They are the contract, and they are
+  where a reviewer looks first. **Written**: see
+  `tests/test_importer_contracts.py`, which is their specification.
 - No parser imports `mapping`. No mapper imports a parser. `repository`
   imports `changeset` and `sqlite3`, and knows nothing about DSSAT.
 - `roundtrip.py` imports the importer, `run_command` and the comparison. It
