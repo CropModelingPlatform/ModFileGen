@@ -242,6 +242,7 @@ class ChangeSetBuilder:
         self.ledger = ledger if ledger is not None else Ledger(experiment)
         self._rows: List[Row] = []
         self._overrides: List[OverrideRow] = []
+        self._overrides_seen: Dict[Tuple[Any, ...], OverrideRow] = {}
         self._seen: Dict[Tuple[str, Tuple[Any, ...]], Row] = {}
 
     # --- rows --------------------------------------------------------------
@@ -307,6 +308,23 @@ class ChangeSetBuilder:
             value=value.value,
             qualifiers=dict(qualifiers),
         )
+        # The same override reached twice is normal: several treatments
+        # share a level, so treatments 5 to 8 of BRPI0202 all point at
+        # irrigation level 1 and all thirty of its applications are
+        # visited four times. An identical repetition is one row; a
+        # repetition carrying a *different* value is a real collision and
+        # says so, because one of the two would silently win.
+        identity = override.as_row().identity()
+        previous = self._overrides_seen.get(identity)
+        if previous is not None:
+            if _unequal(previous.value, override.value):
+                raise ValueError(
+                    f"{level.value} {identity} is produced twice by the"
+                    f" import of {self.experiment}, with {previous.value!r}"
+                    f" and then {override.value!r}; one would silently win"
+                )
+            return previous
+        self._overrides_seen[identity] = override
         self._overrides.append(override)
         self.ledger.record(
             rule=rule or f"{target_table}.{parameter.casefold()}",

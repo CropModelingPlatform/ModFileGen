@@ -63,6 +63,68 @@ and linked to an issue or pull request when one exists.
   daily rows over 1049 files and 212 stations, median 1096 rows per
   station, and a second experiment at the same station adds none of them.
 
+- [x] Streams D, E and F are written, and **`agriscale import` imports
+  `BRPI0202` end to end**: 440 rows and 136 overrides into a
+  `MasterInput`, with a ledger naming the rule and the file line behind
+  every value.
+
+  `identity.py` -- deterministic ids, namespaced by the experiment except
+  for the soil and the station, which are shared. A name longer than the
+  50 characters a key column holds is refused rather than truncated,
+  since a truncated id collides with its neighbour.
+
+  `conversions.py` -- one inverse per export conversion, each named after
+  the function it undoes. `yyddd` to a date needs a century, and the
+  pivot is 30 (`76` is 1976, `02` is 2002, which the experiment codes
+  corroborate). The five fine-earth soil values need `SLCF` read first,
+  which is why the mapping is a dependency order and not a loop in file
+  order.
+
+  `defaults.py` -- the delta rule in one place, asking `ParameterResolver`
+  for the resolved default instead of reimplementing the two-column
+  priority, so the two directions cannot drift apart. A Champ the
+  dictionary does not declare raises here, where the rule named it,
+  rather than at prefetch three stages later. This needed two small
+  additions to the resolver: `definition_default` and `declares`.
+
+  `mapping.py` -- `CHAMPS` is the Champ rule written out, and the only
+  place the file-column-to-Champ map exists for the import. `*FIELDS`
+  becomes `Coordinates` + `RAclimateD` + `Soil` + `SoilLayers`,
+  `*TREATMENTS` becomes `CropManagement` + `SimUnitList`, the operations
+  become policies plus dated operations with the offset from sowing, and
+  everything the schema has no column for becomes an override at the
+  right level.
+
+  `repository.py` -- one transaction per experiment, so an import lands
+  whole or not at all. Two refusals, both by name and both with
+  `--replace` as the explicit way through: an experiment already
+  imported, and a **shared** soil or station already present with
+  different values, where the message names the columns that differ
+  because "this soil already exists" is not actionable.
+
+  Three defects the real import turned up. Several treatments share a
+  level -- treatments 1 to 4 of `BRPI0202` all point at fertiliser level
+  1, all eight at the same station -- so both `add_row` and
+  `add_override` had to skip an identical repetition while still refusing
+  a repeated identity carrying a *different* value, which is a real
+  collision. `ChangeSet` is frozen, so the written counts belong to the
+  caller and not to it. And a database older than a migration now says
+  so instead of raising `no such table`.
+
+  Verified on the real experiment: `sowingdate` 72 from `PDATE 02072`,
+  `sdens` 7.0 from `PPOP` with `PLTPOP` 5.0 as an override, the first
+  irrigation at +3 days of 7 mm, `BRPI020001`'s three layers back on
+  fine earth at 17.0 and 28.0 %, and the coverage report at 89 mapped, 32
+  equal-to-default, 79 not-applicable, 105 dropped.
+- [ ] The two stages still missing, and what each one blocks.
+  **`applicability.py`** (stage 2): an experiment DSSAT can express and
+  `MasterInput` cannot currently fails somewhere inside the mapping
+  instead of being refused by name before anything is read -- a
+  treatment whose crop has no cultivar, a station with no `@ INSI`
+  header, `*CHEMICAL APPLICATIONS`, a sequence inside one X file.
+  **`roundtrip.py`** (stage 5): run, import, export, run, compare at
+  `1e-4`. Until it exists the import is not checked against anything,
+  which is the whole reason the import was written.
 - [x] Stream C is written: `solfile.py` and `wthfile.py`. **The whole
   corpus reads**: 3828 soil profiles over 36 137 layers from 42 `.SOL`
   files, and **582 783 daily weather rows over 212 stations** -- which is

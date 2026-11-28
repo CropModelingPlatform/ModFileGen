@@ -185,7 +185,26 @@ belongs to the writer, which reads the Champ through
 naming the file's spelling is refused at prefetch, with a message listing
 the Champ names of that table.
 
-**The import is designed, not written.**
+**`agriscale import` works, for one experiment, and is not yet checked.**
+`agriscale import <X file> --master-input ... --models-dictionary ...`
+reads a DSSAT experiment, its soil and all of its weather, and writes it in
+one transaction: `BRPI0202` gives 440 rows and 136 overrides. `--ledger`
+writes the provenance of every value, `--dry-run` writes nothing.
+
+Two stages of the five are missing. `applicability.py` (stage 2) would
+refuse by name what `MasterInput` cannot hold, instead of failing somewhere
+inside the mapping. `roundtrip.py` (stage 5) is the comparison the import
+exists for -- run, import, export, run, compare at 1e-4 -- so **nothing
+yet checks that an imported experiment regenerates the file it came
+from.** That is the next thing to build, before adding more mapping rules.
+
+Where to look: `Importer/DssatImporter/mapping.py` holds `CHAMPS`, which is
+the file-column-to-Champ map and the only place it exists for the import;
+`defaults.py` holds the delta rule and asks `ParameterResolver` rather than
+reimplementing it; `conversions.py` holds one inverse per export
+conversion, each named after the function it undoes.
+
+**The import is designed, and partly written.**
 `docs/dssat_import_mapping.md` says where each field of a DSSAT experiment
 goes; `docs/dssat_import_architecture.md` says how the code that moves it
 is organised -- five pipeline stages, an immutable intermediate

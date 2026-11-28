@@ -205,6 +205,38 @@ class ParameterResolver:
                         num_layer, {}
                     )[parameter_key] = value
 
+    def definition_default(self, model: str, target_table: str, parameter: str):
+        """The resolved dictionary default of one Champ, or ``None``.
+
+        The pair of default columns resolved in the documented order --
+        ``defaultValueOtherSource`` first, ``Default_Value_Datamill`` only
+        when it is empty -- and converted to the Champ's own type. The
+        import asks this rather than reimplementing the rule, so the two
+        directions cannot drift apart; ``None`` means the dictionary does
+        not declare the parameter at all.
+        """
+        model_key = self._normalize(model)
+        table_key = self._normalize(target_table)
+        self._load_definitions(model_key, {table_key})
+        definition = self._definitions.get((model_key, table_key), {}).get(
+            self._normalize(parameter)
+        )
+        return None if definition is None else definition.default_value
+
+    def declares(self, model: str, target_table: str, parameter: str) -> bool:
+        """Whether the ModelsDictionary declares this Champ of this table.
+
+        An override of a Champ it does not declare is refused at prefetch,
+        so an import that is about to write one should fail where the
+        mistake is instead.
+        """
+        model_key = self._normalize(model)
+        table_key = self._normalize(target_table)
+        self._load_definitions(model_key, {table_key})
+        return self._normalize(parameter) in self._definitions.get(
+            (model_key, table_key), {}
+        )
+
     def _definition_of(
         self, model, table_key, parameter_key, target_table, parameter
     ):

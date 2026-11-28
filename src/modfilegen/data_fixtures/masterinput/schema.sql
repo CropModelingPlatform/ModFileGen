@@ -193,6 +193,20 @@ CREATE TABLE [RunoffTypes] (
 [CurveNumber] SMALLINT(5)
 );
 
+CREATE TABLE GeneralInformation (
+    idExperiment  TEXT PRIMARY KEY,
+    declared_code TEXT,
+    title         TEXT,
+    people        TEXT,
+    address       TEXT,
+    site          TEXT,
+    notes         TEXT,
+    parea REAL, prno REAL, plen REAL, pldr REAL, plsp REAL, play REAL,
+    harea REAL, hrno REAL, hlen REAL, harm REAL,
+    source_file   TEXT,
+    imported_at   TEXT
+);
+
 CREATE TABLE "SimUnitList" (
 [idsim] VARCHAR(70),
 [StartYear] INTEGER,
@@ -204,7 +218,7 @@ CREATE TABLE "SimUnitList" (
 [idsoil] VARCHAR(50),
 [idIni] VARCHAR(50),
 [idOption] SMALLINT(5)
-);
+, idExperiment TEXT REFERENCES GeneralInformation (idExperiment));
 
 CREATE TABLE [SimulationOptions] (
 [IdOptions] SMALLINT(5),
@@ -366,3 +380,6 @@ ON OperationParameterOverrides (Model, TargetTable, idOperation);
 
 CREATE INDEX IF NOT EXISTS idx_initial_conditions_override_lookup
 ON InitialConditionsParameterOverrides (Model, TargetTable, idIni);
+
+CREATE INDEX IF NOT EXISTS idx_simunitlist_experiment
+ON SimUnitList (idExperiment);

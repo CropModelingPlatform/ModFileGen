@@ -1,0 +1,133 @@
+"""One inverse per conversion the export performs.
+
+**The import must invert the conversion the export actually performs, not
+one that looks right** (architecture, section 7). So every function here
+is named after the export function it undoes, and a contract test asserts
+the pair: change a conversion in the export and the test fails, naming the
+inverse that has to follow.
+
+Pure functions, with the context they need as an argument rather than read
+from a connection, so the tests are arithmetic.
+"""
+
+from __future__ import annotations
+
+from typing import Optional, Tuple
+
+from modfilegen.Importer.provenance import Conversion
+
+__all__ = [
+    "YEAR_PIVOT",
+    "calendar_year",
+    "yyddd_to_date",
+    "date_to_doy",
+    "fine_earth_fraction",
+    "from_fine_earth",
+    "wind_from_km_per_day",
+    "available_water_percent",
+    "CLASSES",
+]
+
+#: Two digits of year do not say the century. The pivot is 30: ``76`` is
+#: 1976 and ``02`` is 2002, which the experiment codes corroborate --
+#: ``UFGA7601`` is a 1976 experiment and ``BRPI0202`` a 2002 one. No DSSAT
+#: file in the corpus is dated after 2029 or before 1930.
+YEAR_PIVOT = 30
+
+
+def calendar_year(two_digits: int, pivot: int = YEAR_PIVOT) -> int:
+    """``76`` to 1976, ``02`` to 2002."""
+    return 1900 + two_digits if two_digits > pivot else 2000 + two_digits
+
+
+def yyddd_to_date(value: str) -> Tuple[int, int]:
+    """``'02072'`` to ``(2002, 72)``: the year and the day of year.
+
+    Inverts ``dssatweatherconverter_v2:format_dssat_weather_date`` and the
+    ``yyddd`` the X writers produce. The century is context, not data --
+    see :data:`YEAR_PIVOT`.
+    """
+    text = str(value).strip()
+    if not text.isdigit() or not 4 <= len(text) <= 5:
+        raise ValueError(f"{value!r} is not a yyddd date")
+    return calendar_year(int(text[:-3])), int(text[-3:])
+
+
+def date_to_doy(value: str) -> int:
+    """The day of year of a ``yyddd`` date, dropping the year."""
+    return yyddd_to_date(value)[1]
+
+
+def fine_earth_fraction(coarse_fragments: Optional[float]) -> float:
+    """Inverts ``dssatsoilconverter:fine_earth_fraction``."""
+    if coarse_fragments is None:
+        return 1.0
+    return 1.0 - float(coarse_fragments) / 100.0
+
+
+def from_fine_earth(
+    whole_soil: Optional[float], coarse_fragments: Optional[float],
+    percent: bool = False,
+) -> Optional[float]:
+    """A whole-soil value back to the fine-earth value stored here.
+
+    Inverts the five conversions of ``dssatsoilconverter:layer_line``:
+    ``SLLL``, ``SDUL``, ``SSAT``, ``SLOC`` and ``SLNI`` are all multiplied
+    by the fine-earth fraction on the way out, and the water contents by a
+    further 1/100 because ``MasterInput`` holds them as percentages.
+
+    ``SLCF`` must be read **before** these five, since it is the context
+    they need -- which is why the mapping is a dependency order and not a
+    loop in file order.
+    """
+    if whole_soil is None:
+        return None
+    fine_earth = fine_earth_fraction(coarse_fragments)
+    if fine_earth == 0:
+        raise ValueError("a soil of 100% coarse fragments has no fine earth")
+    value = float(whole_soil) / fine_earth
+    return value * 100.0 if percent else value
+
+
+def wind_from_km_per_day(km_per_day: Optional[float]) -> Optional[float]:
+    """``173`` to 2.002315 m/s. Inverts ``wind * 86.4``.
+
+    The stored m/s is **not** the original m/s, because DSSAT never held
+    one: 173 km/day is 2.002315, not 2.0. It reprints as 173, so the file
+    regenerates exactly and the run cannot differ -- a loss of
+    representation and not of behaviour, which is why the round trip
+    compares outputs.
+    """
+    if km_per_day is None:
+        return None
+    return float(km_per_day) / 86.4
+
+
+def available_water_percent(
+    water: Optional[float], lower_limit: Optional[float],
+    upper_limit: Optional[float],
+) -> Optional[float]:
+    """``SH2O`` back to the percentage of available water.
+
+    Inverts ``dssatxconverter:initial_water_content``, and needs the
+    layer's own ``SLLL`` and ``SDUL`` -- context again.
+    """
+    if water is None or lower_limit is None or upper_limit is None:
+        return None
+    span = float(upper_limit) - float(lower_limit)
+    if span == 0:
+        return None
+    return (float(water) - float(lower_limit)) / span * 100.0
+
+
+#: The conversion class of each inverse, for the ledger. ``NOT_INVERTIBLE``
+#: is not a defect: it is a loss of representation and not of behaviour, so
+#: the round trip still passes -- it is recorded so that a reader of the
+#: database knows the value was derived and not measured.
+CLASSES = {
+    "yyddd_to_date": Conversion.WITH_CONTEXT,
+    "date_to_doy": Conversion.WITH_CONTEXT,
+    "from_fine_earth": Conversion.WITH_CONTEXT,
+    "wind_from_km_per_day": Conversion.INVERTIBLE,
+    "available_water_percent": Conversion.WITH_CONTEXT,
+}

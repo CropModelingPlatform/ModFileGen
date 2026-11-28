@@ -17,7 +17,7 @@ import argparse
 import json
 import sys
 
-from modfilegen import engines, fixtures, run_command, selftest
+from modfilegen import engines, fixtures, import_command, run_command, selftest
 from modfilegen.version import __version__
 
 #: Printed beside an engine, so the line reads on its own.
@@ -107,6 +107,13 @@ def build_parser():
         commands.add_parser("run", help="generate the input files and run a model")
     )
 
+    import_command.add_arguments(
+        commands.add_parser(
+            "import",
+            help="read a DSSAT experiment into a MasterInput database",
+        )
+    )
+
     demo = commands.add_parser(
         "fixture", help="build the packaged demo databases"
     )
@@ -132,6 +139,9 @@ def main(argv=None):
 
     if arguments.command == "run":
         return run_command.perform(arguments, sys.stdout)
+
+    if arguments.command == "import":
+        return import_command.perform(arguments, sys.stdout)
 
     if arguments.command == "fixture":
         fixtures.write_demo(arguments.out, sys.stdout)

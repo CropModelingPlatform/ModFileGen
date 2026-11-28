@@ -1,11 +1,18 @@
 # `DssatImport`: functional and software architecture
 
-**Status.** Design, plus streams A, B and C of section 9. Written:
-`fixed_format.py`, `sections.py`, `xfile.py`, `solfile.py` and
-`wthfile.py`, which read the whole of `dssat-csm-data` -- 300 X files and
-1818 treatments, 3828 soil profiles over 36 137 layers, and 582 783 daily
-weather rows over 212 stations -- plus the contract files below. Stages 2
-to 5 (judge, map, write, compare) are not written. The two contract files are written --
+**Status.** Written: stages 1, 3 and 4 of section 2, and `agriscale
+import`. The readers take the whole of `dssat-csm-data` -- 300 X files and
+1818 treatments, 3828 soil profiles over 36 137 layers, 582 783 daily
+weather rows over 212 stations -- and `BRPI0202` imports end to end into a
+`MasterInput`: 440 rows and 136 overrides, every value with its origin in
+the ledger and every column read accounted for in one of the four coverage
+states.
+
+Not written: **stage 2**, the applicability guard (`applicability.py`), and
+**stage 5**, the round trip and its comparison (`roundtrip.py`). Until the
+second exists the import is not yet checked against anything; until the
+first does, an experiment DSSAT can express and `MasterInput` cannot will
+fail somewhere in the mapping rather than be refused by name up front. The two contract files are written --
 `Importer/provenance.py`, `Importer/changeset.py` and
 `Importer/DssatImporter/experiment.py`, with
 `tests/test_importer_contracts.py` as their specification. Nothing else is.
@@ -139,14 +146,15 @@ src/modfilegen/
       wthfile.py          (1) text -> WeatherSeries -- written
       experiment.py       ( ) the IR: Experiment, Treatment, SoilProfile -- written
       applicability.py    (2) what cannot be represented, refused by name
-      identity.py         (3) deterministic ids
-      defaults.py         (3) the DefaultOracle: the delta rule
-      conversions.py      (3) one inverse per export conversion, pure
-      mapping.py          (3) Experiment -> ChangeSet
+      identity.py         (3) deterministic ids -- written
+      defaults.py         (3) the DefaultOracle: the delta rule -- written
+      conversions.py      (3) one inverse per export conversion -- written
+      mapping.py          (3) Experiment -> ChangeSet -- written
     changeset.py          ( ) ChangeSet, Row, OverrideRow, builder -- written
     provenance.py         ( ) Sourced[T], the ledger and its report -- written
-    repository.py         (4) write a ChangeSet, one transaction
+    repository.py         (4) write a ChangeSet, one transaction -- written
   roundtrip.py            (5) the driver and the comparison
+  import_command.py       ( ) agriscale import -- written
 ```
 
 The arrow of dependency points **one way only**:
