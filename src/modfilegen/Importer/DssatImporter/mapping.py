@@ -66,6 +66,14 @@ CHAMPS: Mapping[Tuple[str, str], str] = {
     ("dssat_x_planting_detail", "PLME"): "PLME",
     ("dssat_x_planting_detail", "PLDS"): "PLDS",
     ("dssat_x_planting_detail", "PLRD"): "AZIR",
+    # EDATE is the emergence date the experiment declares. CERES-Maize
+    # reads it from the temporary input file and then resets it to -99
+    # (MZ_PHENOL.for:345), so it forces nothing by itself -- but with
+    # START = E in the simulation controls, ipexp.for:662 starts the
+    # simulation at it *and* takes it as the planting date, and it also
+    # stands in for a missing YRPLT when IPLTI = R. So it is stored, not
+    # dropped.
+    ("dssat_x_planting_detail", "EDATE"): "IEMRG",
     ("dssat_x_initial_condition", "PCR"): "PRCROP",
     ("dssat_x_initial_condition", "ICDAT"): "IDAYIC",
     ("dssat_x_initial_condition", "ICRES"): "ICRES",
@@ -924,7 +932,8 @@ class _Mapper:
         self.structural("*TREATMENTS", "N", "R", "O", "C", "TNAME",
                         *ex.Treatment.POINTERS)
 
-        for column in ("PLRS", "PLDP", "PPOE", "PLME", "PLDS", "PLRD"):
+        for column in ("PLRS", "PLDP", "PPOE", "PLME", "PLDS", "PLRD",
+                       "EDATE"):
             self.override(
                 OverrideLevel.CROP_SEASON, "dssat_x_planting_detail", column,
                 _text(planting, column),
@@ -932,7 +941,7 @@ class _Mapper:
                 section="*PLANTING DETAILS",
                 idMangt=management_id, SeasonOrder=1, PlantOrder=1,
             )
-        for column in ("EDATE", "PLWT", "PAGE", "PENV", "PLPH", "SPRL"):
+        for column in ("PLWT", "PAGE", "PENV", "PLPH", "SPRL"):
             self.declare("*PLANTING DETAILS", column, Coverage.NOT_APPLICABLE)
 
         if controls is not None:

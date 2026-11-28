@@ -293,6 +293,28 @@ and linked to an issue or pull request when one exists.
   assembled by hand -- built by hand, `--threads` and `--parts` came
   through as `None` and the run died multiplying them.
 
+- [x] `EDATE` is stored as the `IEMRG` override instead of being declared
+  absent. The import listed it among the not-applicable columns, but
+  `BRPI0202` declares `02078`, so a value the file carried was being
+  dropped while the coverage report said the file said nothing -- the one
+  state the four are meant to make impossible.
+
+  What it does in DSSAT, since the question came up. CERES-Maize reads
+  `YREMRG` from the temporary input file and then **resets it to -99** in
+  its seasonal initialisation (`MZ_PHENOL.for:345`), so by itself it
+  forces nothing: emergence is simulated from thermal time and sowing
+  depth. It acts in two other places. With `START = E` in the simulation
+  controls -- `ISIMI` -- `ipexp.for:662` starts the simulation at the
+  emergence date *and* takes it as the planting date. And with
+  `IPLTI = R`, `ipexp.for:993` accepts it in place of a missing `YRPLT`.
+  In `MZ_OPHARV.for:382` an emergence date is read as an **observation**,
+  from the A file and not the X file, for the simulated-against-observed
+  comparison.
+
+  So on `BRPI0202`, which has `START = S`, storing it changes no result --
+  and on an experiment with `START = E` it changes the simulation window
+  and the planting date both.
+
 - [ ] **`applicability.py`** (stage 2) is the one piece still missing: an
   experiment DSSAT can express and `MasterInput` cannot fails somewhere
   inside the mapping instead of being refused by name before anything is
