@@ -8,11 +8,17 @@ weather rows over 212 stations -- and `BRPI0202` imports end to end into a
 the ledger and every column read accounted for in one of the four coverage
 states.
 
+**Stage 5 exists and has already earned its keep.**
+`Importer/roundtrip.py` reads a `Summary.OUT` with the import's own ruler
+reader, compares two runs variable by variable at 1e-4, prepares a
+directory DSSAT can run the original in, and writes its `DSSBatch`. Run
+for real on `BRPI0202`, both sides produce 8 runs and the comparison is
+readable; it found four defects in its first use, two in the import and
+two in the export (see `TODO.md`).
+
 Not written: **stage 2**, the applicability guard (`applicability.py`), and
-**stage 5**, the round trip and its comparison (`roundtrip.py`). Until the
-second exists the import is not yet checked against anything; until the
-first does, an experiment DSSAT can express and `MasterInput` cannot will
-fail somewhere in the mapping rather than be refused by name up front. The two contract files are written --
+the driver that chains the five stages into one command. The comparison --
+the part full of decisions -- is done; the driver is plumbing. The two contract files are written --
 `Importer/provenance.py`, `Importer/changeset.py` and
 `Importer/DssatImporter/experiment.py`, with
 `tests/test_importer_contracts.py` as their specification. Nothing else is.

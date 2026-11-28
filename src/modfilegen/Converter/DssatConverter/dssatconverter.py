@@ -24,7 +24,16 @@ from modfilegen import text_files
 from modfilegen.converter import Converter
 from modfilegen.output_configuration import OutputConfiguration
 from .summary_output import transform_summary_dataframe
-from . import dssatcultivarconverter, dssatsoilconverter, dssatweatherconverter, dssatxconverter
+from . import dssatcultivarconverter, dssatsoilconverter, dssatxconverter
+# The same weather converter as the successive path, which has used v2
+# since the beginning. Standard mode was still on v1, so the two paths
+# described two different stations to one model: v1 knows nothing about
+# PointParameterOverrides and nothing about a NaN in an optional column.
+# It also has no WEATHER_SITE_TABLE, so the prefetch below raised an
+# AttributeError and standard mode could not export at all -- which no
+# test caught, because every DSSAT test and every run used the successive
+# path.
+from . import dssatweatherconverter_v2 as dssatweatherconverter
 from . import dssatrunner
 import sys, subprocess, shutil
 import concurrent.futures

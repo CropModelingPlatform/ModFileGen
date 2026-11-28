@@ -14,7 +14,7 @@ It reads; it does not judge, convert or map.
 
 from __future__ import annotations
 
-from typing import Callable, Dict, Mapping, Optional, Tuple, Type
+from typing import Callable, Dict, List, Mapping, Optional, Tuple, Type
 
 from modfilegen.Importer.DssatImporter import experiment as ex
 from modfilegen.Importer.DssatImporter import fixed_format as ff
@@ -140,8 +140,10 @@ def parse_levels(
     """
     klass = _level_class(section.name)
     found: Dict[int, Dict[str, object]] = {}
+    extra: Dict[int, List[ex.Level]] = {}
     unknown: Dict[str, int] = {}
     for ruler, rows in section.blocks():
+        seen_on_this_ruler: set = set()
         for number, line in rows:
             record = ruler.read(line, file, number, section.name)
             level = _level_number(record, ruler)
@@ -149,7 +151,21 @@ def parse_levels(
             for name in _data_columns(ruler, klass):
                 if name not in klass.COLUMNS:
                     unknown.setdefault(name, number)
-            found.setdefault(level, {}).update(_fields_of(record, klass))
+            fields = _fields_of(record, klass)
+            if level in seen_on_this_ruler:
+                # The level number repeats on one ruler, so the section is
+                # a *list* of operations and not a set of levels:
+                # *FERTILIZERS writes one row per application, all under
+                # F = 1. Merging them lost every application but the last
+                # -- two nitrogen applications became one, and the round
+                # trip caught it as NICM 70 against 50.
+                extra.setdefault(level, []).append(
+                    klass(number=level, fields=fields)
+                )
+            else:
+                seen_on_this_ruler.add(level)
+                found.setdefault(level, {}).update(fields)
+        del seen_on_this_ruler
     if unknown:
         raise KeyError(
             f"{section.name} of {file} has columns {sorted(unknown)} that"
@@ -157,7 +173,9 @@ def parse_levels(
             " became of them. Add them to COLUMNS."
         )
     return {
-        level: klass(number=level, fields=fields)
+        level: klass(
+            number=level, fields=fields, rows=tuple(extra.get(level, ())),
+        )
         for level, fields in sorted(found.items())
     }
 

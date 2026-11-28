@@ -29,7 +29,7 @@ and it is the order they are called in below.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from modfilegen.Importer.DssatImporter import conversions as cv
 from modfilegen.Importer.DssatImporter import experiment as ex
@@ -46,6 +46,15 @@ from modfilegen.Importer.provenance import (
 __all__ = ["MODEL", "map_experiment", "CHAMPS", "DROPPED"]
 
 MODEL = "dssat"
+
+#: ``CropManagement.DHarvest`` is the declared duration in days from
+#: sowing, and the export uses it as a ceiling on the season. An X file
+#: that declares no ``*HARVEST DETAILS`` is asking to be harvested at
+#: maturity, which is a duration nobody wrote down -- so this is the span
+#: the season is given instead. It is what the fixture already uses, long
+#: enough for any annual crop and short enough to close a season before
+#: the next one starts.
+DEFAULT_HARVEST_DAYS = 200
 
 #: ``{(target table, file column): Champ}`` -- the Champ rule, written out.
 #: The file's column is on the left because that is what a parser hands
@@ -111,6 +120,25 @@ CONTROL_CHAMPS: Mapping[str, Tuple[str, str]] = {
     "HARVS": ("dssat_x_simulation_management", "IHARI"),
 }
 
+#: Which DSSAT model family grows a crop, so that the export can find the
+#: genotype files: it builds ``CG + DSCROP + version``, and ``MZ`` + ``CER``
+#: + ``048`` is ``MZCER048.CUL``.
+#:
+#: The X file sometimes says it outright, in ``SMODEL``, and this table is
+#: for when it does not -- ``BRPI0202`` leaves ``SMODEL`` empty. A crop that
+#: is in neither is refused by name rather than guessed, because the wrong
+#: family is the wrong plant model and the run would be meaningless rather
+#: than merely wrong.
+MODEL_FAMILY: Mapping[str, str] = {
+    "MZ": "CER", "WH": "CER", "ML": "CER", "SG": "CER", "RI": "CER",
+    "BA": "CER", "SW": "CER",
+    "SB": "GRO", "PN": "GRO", "BN": "GRO", "CH": "GRO", "CP": "GRO",
+    "PP": "GRO", "FB": "GRO", "TM": "GRO", "VB": "GRO", "PR": "GRO",
+    "BR": "GRO", "CB": "GRO", "CO": "GRO", "SU": "GRO", "CN": "GRO",
+    "CS": "CAS", "PT": "SUB", "SC": "CAN", "AL": "FRM", "BH": "FRM",
+    "BM": "FRM",
+}
+
 #: Columns read on purpose and not stored, with the reason the coverage
 #: report gives for each.
 DROPPED: Mapping[str, str] = {
@@ -130,6 +158,68 @@ def _number(level: Optional[ex.Level], column: str) -> Optional[float]:
     if level is None:
         return None
     value = level.get(column)
+    if value is None:
+        return None
+    try:
+        return float(str(value).strip())
+    except ValueError:
+        return None
+
+
+def _weighted(layers) -> Dict[str, Optional[float]]:
+    """The depth-weighted mean of each layer value, over the profile.
+
+    The whole-profile fallback a ``Soil`` row holds. Weighted by layer
+    thickness rather than averaged flat, because a 80 cm layer says more
+    about a profile than a 20 cm one. The water contents come back as the
+    fine-earth percentages ``Soil.Wwp`` and ``Soil.Wfc`` hold, which is
+    the same conversion the layers go through.
+    """
+    totals: Dict[str, float] = {}
+    weights: Dict[str, float] = {}
+    depth = 0.0
+    upper = 0.0
+    for layer in layers:
+        lower = layer.get("SLB")
+        lower = float(lower) if lower is not None else upper
+        thickness = max(lower - upper, 0.0)
+        upper, depth = lower, max(depth, lower)
+        coarse = layer.get("SLCF")
+        coarse = float(coarse) if coarse is not None else None
+        values = {
+            "SBDM": _as_float(layer.get("SBDM")),
+            "SLCF": coarse,
+            "SLHW": _as_float(layer.get("SLHW")),
+            "SLCL": _as_float(layer.get("SLCL")),
+            "SLSI": _as_float(layer.get("SLSI")),
+            "Wwp": cv.from_fine_earth(
+                _as_float(layer.get("SLLL")), coarse, percent=True),
+            "Wfc": cv.from_fine_earth(
+                _as_float(layer.get("SDUL")), coarse, percent=True),
+            "Ssat": cv.from_fine_earth(
+                _as_float(layer.get("SSAT")), coarse, percent=True),
+            "OrganicC": cv.from_fine_earth(
+                _as_float(layer.get("SLOC")), coarse),
+            "TotalN": cv.from_fine_earth(
+                _as_float(layer.get("SLNI")), coarse),
+        }
+        for name, value in values.items():
+            if value is None or thickness <= 0:
+                continue
+            totals[name] = totals.get(name, 0.0) + value * thickness
+            weights[name] = weights.get(name, 0.0) + thickness
+    mean = {
+        name: totals[name] / weights[name] for name in totals
+        if weights.get(name)
+    }
+    mean["depth"] = depth or None
+    for name in ("SBDM", "SLCF", "SLHW", "SLCL", "SLSI", "Wwp", "Wfc",
+                 "Ssat", "OrganicC", "TotalN"):
+        mean.setdefault(name, None)
+    return mean
+
+
+def _as_float(value) -> Optional[float]:
     if value is None:
         return None
     try:
@@ -344,14 +434,32 @@ class _Mapper:
         if self.done(f"soil:{id_soil}"):
             return id_soil
         site = profile.site
+        layers = profile.layers
+        # Soil carries the whole-profile values and SoilLayers the
+        # per-layer ones; the first are the fallback for a layer that is
+        # missing a value, and the export reads Soil.bd and Soil.cf
+        # directly when it converts the initial nitrogen. A detailed soil
+        # with an empty Soil row made the export fail on a None, so the
+        # profile values are the depth-weighted means of the layers.
+        profile = _weighted(profile.layers)
         self.add("Soil", {
             "IdSoil": id_soil,
             "SoilOption": "detailed",
-            "SoilTotalDepth": _number(site, "SLDP"),
+            "SoilTotalDepth": _number(site, "SLDP") or profile["depth"],
             "SoilTextureType": site.get("SLTX"),
             "albedo": _number(site, "SALB"),
-            "RunoffType": site.get("SLRO"),
+            "RunoffType": self.runoff_type(_number(site, "SLRO")),
             "location": None,
+            "bd": profile["SBDM"],
+            "cf": profile["SLCF"],
+            "Wwp": profile["Wwp"],
+            "Wfc": profile["Wfc"],
+            "Ssat": profile["Ssat"],
+            "OrganicC": profile["OrganicC"],
+            "OrganicNStock": profile["TotalN"],
+            "pH": profile["SLHW"],
+            "clay": profile["SLCL"],
+            "silt": profile["SLSI"],
         }, ("IdSoil",))
         self.mapped("*SOILS", "ID_SOIL", "SLDP", "SLTX", "SALB", "SLRO")
         self.structural("*SOILS", "SL_SOURCE", "SL_NAME", "SITE", "COUNTRY",
@@ -368,7 +476,7 @@ class _Mapper:
             )
 
         upper = 0.0
-        for number, layer in enumerate(profile.layers, start=1):
+        for number, layer in enumerate(layers, start=1):
             coarse = _number(layer, "SLCF")       # the context, read first
             lower = _number(layer, "SLB")
             self.add("SoilLayers", {
@@ -405,15 +513,85 @@ class _Mapper:
                 )
         return id_soil
 
-    def initial_conditions(self, level: ex.Level) -> str:
-        """``*INITIAL CONDITIONS``: the profile line and its layers."""
+    def runoff_type(self, curve_number: Optional[float]) -> Optional[str]:
+        """A ``RunoffTypes`` row for this curve number, made if needed.
+
+        ``MasterInput`` keeps runoff as a lookup -- ``RunoffType`` 1, 2, 3
+        with a ``CurveNumber`` each -- while DSSAT's ``SLRO`` *is* the
+        curve number. Pointing ``Soil.RunoffType`` straight at ``83.0``
+        left the join empty and the soil writer refused the soil, by name,
+        which is how this was found.
+
+        So the number gets a type of its own, named after it: ``CN83``.
+        Deterministic, readable, and it cannot collide with the 1, 2, 3
+        a hand-built database uses. Two soils with the same curve number
+        share the row.
+        """
+        if curve_number is None:
+            return None
+        code = f"CN{curve_number:g}"
+        self.add("RunoffTypes", {
+            "RunoffType": code,
+            "CurveNumber": curve_number,
+            "RunoffText": f"curve number {curve_number:g}, from DSSAT SLRO",
+        }, ("RunoffType",))
+        return code
+
+    def initial_conditions(self, level: ex.Level, profile=None) -> str:
+        """``*INITIAL CONDITIONS``: the profile line and its layers.
+
+        ``profile`` is the soil, and it is needed rather than optional:
+        two of the three conversions here want the soil as context. An
+        initial water content is volumetric in the file and a percentage
+        of available water in the database, which needs the layer's own
+        ``SLLL`` and ``SDUL``; and ``SNO3``/``SNH4`` are concentrations
+        while ``Ninit``/``NH4initf`` are stocks, which needs the
+        profile's bulk density and depth.
+
+        **The export reads the profile row, not the layers.**
+        ``writeBlockInitialConditionData`` selects ``InitialConditions.*``
+        and joins ``SoilLayers``, so it writes one ``ICBL`` line per
+        *soil* layer using the one ``WStockinit`` of the set.
+        ``InitialConditionsLayers`` is written here all the same, because
+        it is where the file's own per-layer values belong and the export
+        should come to read it -- but the profile row has to carry the
+        depth-weighted mean or the export has nothing to write.
+        """
         id_ini = identity.initial_conditions(self.x.code, level.number)
+        whole = _weighted(profile.layers) if profile is not None else {}
+        bulk_density = whole.get("SBDM")
+        depth = whole.get("depth")
+
+        # The layers first, because the profile row is their mean.
+        rows: List[Dict[str, Any]] = []
+        upper = 0.0
+        for number, row in enumerate(level.rows, start=1):
+            lower = _number(row, "ICBL")
+            soil_layer = _layer_at(profile, lower)
+            rows.append({
+                "idIni": id_ini,
+                "NumLayer": number,
+                "Lup": upper,
+                "Ldown": lower,
+                "Ninit": cv.nitrogen_stock(
+                    _number(row, "SNO3"), bulk_density, depth),
+                "NH4initf": cv.nitrogen_stock(
+                    _number(row, "SNH4"), bulk_density, depth),
+                "WStockinit": cv.available_water_percent(
+                    _number(row, "SH2O"),
+                    _as_float(soil_layer.get("SLLL")) if soil_layer else None,
+                    _as_float(soil_layer.get("SDUL")) if soil_layer else None,
+                ),
+            })
+            upper = lower if lower is not None else upper
+            self.mapped("*INITIAL CONDITIONS", "ICBL", "SH2O", "SNH4", "SNO3")
+
         self.add("InitialConditions", {
             "idIni": id_ini,
-            "option": "detailed" if level.rows else "simple",
-            "WStockinit": None,
-            "Ninit": None,
-            "NH4initf": None,
+            "option": "detailed" if rows else "simple",
+            "WStockinit": _mean_over_depth(rows, "WStockinit"),
+            "Ninit": _mean_over_depth(rows, "Ninit"),
+            "NH4initf": _mean_over_depth(rows, "NH4initf"),
         }, ("idIni",))
         self.structural("*INITIAL CONDITIONS", "ICNAME")
         for column in ("PCR", "ICDAT", "ICRT", "ICND", "ICRN", "ICRE",
@@ -424,17 +602,8 @@ class _Mapper:
                 rule=f"initial.{column.casefold()}",
                 section="*INITIAL CONDITIONS", idIni=id_ini,
             )
-
-        for number, row in enumerate(level.rows, start=1):
-            self.add("InitialConditionsLayers", {
-                "idIni": id_ini,
-                "NumLayer": number,
-                "Ldown": _number(row, "ICBL"),
-                "Ninit": _number(row, "SNO3"),
-                "NH4initf": _number(row, "SNH4"),
-                "WStockinit": _number(row, "SH2O"),
-            }, ("idIni", "NumLayer"))
-            self.mapped("*INITIAL CONDITIONS", "ICBL", "SH2O", "SNH4", "SNO3")
+        for row in rows:
+            self.add("InitialConditionsLayers", row, ("idIni", "NumLayer"))
         return id_ini
 
     def _override_named(self, level, table, column, champ, value, rule,
@@ -457,18 +626,61 @@ class _Mapper:
         self.declare(value.origin.section or "", column, Coverage.MAPPED)
         return True
 
-    def cultivar(self, level: ex.Level) -> str:
+    def model_family(self, crop: str) -> str:
+        """The DSSAT plant model that grows ``crop``: ``MZ`` gives ``CER``.
+
+        From ``SMODEL`` when the experiment declares one -- it writes the
+        crop code and the family together, ``MZCER`` -- and from
+        :data:`MODEL_FAMILY` when it does not. A crop in neither is
+        refused by name: the wrong family is the wrong plant model, and
+        the run would be meaningless rather than merely wrong.
+
+        The version is left off on purpose. The export strips a trailing
+        ``047`` or ``048`` and appends the one it was asked for, so
+        ``CER`` works for both and nothing here has to know which DSSAT
+        is installed.
+        """
+        for controls in self.x.simulation_controls.values():
+            declared = controls.get("SMODEL") or controls.get("MODEL")
+            if declared:
+                family = str(declared).strip().upper()
+                if family.startswith(crop.upper()):
+                    family = family[len(crop):]
+                family = family.rstrip("0123456789")
+                if family:
+                    return family
+        try:
+            return MODEL_FAMILY[crop.upper()]
+        except KeyError:
+            raise KeyError(
+                f"{self.x.code} grows {crop!r}, and neither its SMODEL nor"
+                " MODEL_FAMILY says which DSSAT plant model that is. Add it"
+                " to MODEL_FAMILY in mapping.py rather than let the export"
+                " look for a genotype file that does not exist."
+            ) from None
+
+    def cultivar(self, level: ex.Level, previous_crop=None) -> str:
+        """One ``ListCultivars`` row and its ``ListCultOption``.
+
+        ``CodePSpecies`` is per cultivar and not per crop -- the join is
+        ``ListCultivars.CodePSpecies`` to ``ListCultOption.CodePSpecies``,
+        and the fixture carries one option row per cultivar. Keyed on the
+        crop instead, the four hybrids of ``BRPI0202`` collapsed into one.
+        """
         id_cultivar = identity.cultivar(self.x.code, level.number)
+        crop = level.get("CR") or self.x.crop
         self.add("ListCultivars", {
             "IdCultivar": id_cultivar,
-            "CodePSpecies": self.x.crop,
-            "SpeciesName": self.x.crop,
+            "CodePSpecies": id_cultivar,
+            "SpeciesName": level.get("CNAME") or crop,
             "CodCultivar": level.get("CNAME"),
             "IdcultivarDssat": level.get("INGENO"),
         }, ("IdCultivar",))
         self.add("ListCultOption", {
-            "CodePSpecies": self.x.crop,
-            "DSCROP": level.get("CR"),
+            "CodePSpecies": id_cultivar,
+            "CG": crop,
+            "DSCROP": self.model_family(crop),
+            "PRCROP": previous_crop or crop,
         }, ("CodePSpecies",))
         self.mapped("*CULTIVARS", "CR", "INGENO", "CNAME")
         return id_cultivar
@@ -500,11 +712,18 @@ class _Mapper:
         if fertiliser is not None:
             code = identity.policy(self.x.code, "MF", fertiliser.number)
             codes["InoFertiPolicyCode"] = code
+            # The first row of the level is an application like the
+            # others: *FERTILIZERS is a list, so level.rows holds the
+            # second one onwards.
+            applications = (fertiliser,) + fertiliser.rows
             self.add("InorganicFertilizationPolicy", {
                 "InorgFertiPolicyCode": code,
-                "NumInorganicFerti": 1,
+                "NumInorganicFerti": len(applications),
             }, ("InorgFertiPolicyCode",))
-            self._fertiliser_operation(fertiliser, code, management_id)
+            for number, application in enumerate(applications, start=1):
+                self._fertiliser_operation(
+                    application, code, fertiliser.number, number,
+                )
 
         codes["OFertiPolicyCode"] = "0"
         codes["SoilTillPolicyCode"] = "0"
@@ -536,17 +755,19 @@ class _Mapper:
             )
 
     def _fertiliser_operation(self, level: ex.Level, code: str,
-                              management_id: str) -> None:
+                              policy_level: int, number: int) -> None:
         sowing = self.sowing_doy
         date_value = level.get("FDATE")
         offset = None
         if date_value is not None and sowing is not None:
             offset = cv.date_to_doy(date_value) - sowing
-        operation_id = identity.operation(self.x.code, "MF", level.number, 1)
+        operation_id = identity.operation(
+            self.x.code, "MF", policy_level, number,
+        )
         self.add("InorganicFOperations", {
             "idFertInorg": operation_id,
             "InorgFertiPolicyCode": code,
-            "IFNumber": 1,
+            "IFNumber": number,
             "Dferti": offset,
             "N": _number(level, "FAMN"),
             "P": _number(level, "FAMP"),
@@ -567,6 +788,47 @@ class _Mapper:
             self.declare("*FERTILIZERS (INORGANIC)", column, Coverage.DROPPED,
                          "InorganicFOperations holds N, P and K only")
 
+    def harvest_days(self, harvest: Optional[ex.Level]) -> int:
+        """How long the season lasts, in days from sowing.
+
+        From ``HDATE`` when the experiment declares a harvest, as the
+        number of days after sowing -- which is what ``DHarvest`` means
+        and what the export uses as the season's ceiling. The subtraction
+        is done on day of year and corrected when the harvest falls in the
+        year after the sowing, which a crop sown late does.
+
+        With no ``*HARVEST DETAILS``, the experiment is asking to be
+        harvested at maturity: a duration nobody wrote down, so
+        :data:`DEFAULT_HARVEST_DAYS` stands in. Declaring 0 would be worse
+        than a guess -- the export reads it as "no duration" and the
+        season would run to the end of the simulation.
+        """
+        if harvest is None or self.sowing_doy is None:
+            if harvest is not None:
+                self.declare("*HARVEST DETAILS", "HDATE",
+                             Coverage.NOT_APPLICABLE)
+            return DEFAULT_HARVEST_DAYS
+        date_value = harvest.get("HDATE")
+        if date_value is None:
+            self.declare("*HARVEST DETAILS", "HDATE",
+                         Coverage.NOT_APPLICABLE)
+            return DEFAULT_HARVEST_DAYS
+        harvest_year, harvest_doy = cv.yyddd_to_date(date_value)
+        days = harvest_doy - self.sowing_doy
+        if days < 0:
+            # Sown in one year and harvested in the next: 365 is close
+            # enough for a ceiling, and the day itself is what the
+            # operations carry.
+            days += 365 * max(1, harvest_year - self.start_year)
+        self.mapped("*HARVEST DETAILS", "HDATE")
+        self.structural("*HARVEST DETAILS", "HNAME")
+        for column in ("HSTG", "HCOM", "HSIZE", "HPC", "HBPC"):
+            self.declare(
+                "*HARVEST DETAILS", column, Coverage.DROPPED,
+                "CropManagement holds the harvest date only, as DHarvest",
+            )
+        return days
+
     def treatment(self, treatment: ex.Treatment) -> None:
         """One treatment: a management, its policies and one simulation."""
         management_id = identity.management(
@@ -582,17 +844,20 @@ class _Mapper:
         start_year, self.sowing_doy = (
             cv.yyddd_to_date(sowing_date) if sowing_date else (None, None)
         )
+        self.start_year = start_year
 
+        harvest = self.x.level_for(treatment, "MH")
         codes = self.policies(treatment, management_id)
         self.add("CropManagement", {
             "idMangt": management_id,
             "SeasonOrder": 1,
             "PlantOrder": 1,
-            "Idcultivar": self.cultivar(cultivar_level)
-            if cultivar_level else None,
+            "Idcultivar": self.cultivar(
+                cultivar_level, initial.get("PCR") if initial else None,
+            ) if cultivar_level else None,
             "sdens": _number(planting, "PPOP"),
             "sowingdate": self.sowing_doy,
-            "DHarvest": None,
+            "DHarvest": self.harvest_days(harvest),
             **codes,
         }, ("idMangt", "SeasonOrder", "PlantOrder"))
         self.mapped("*PLANTING DETAILS", "PDATE", "PPOP")
@@ -647,7 +912,10 @@ class _Mapper:
                                  "no column in MasterInput, and no effect"
                                  " the export reads")
 
-        id_ini = self.initial_conditions(initial) if initial else None
+        id_ini = self.initial_conditions(
+            initial, self.soils_by_code.get(field.get("ID_SOIL"))
+            if field else None,
+        ) if initial else None
         if point_id and start_year:
             self.add("SimUnitList", {
                 "idsim": identity.simulation(
@@ -715,6 +983,43 @@ class _Mapper:
                         section, column, Coverage.NOT_APPLICABLE,
                         f"no treatment points at a {pointer} level",
                     )
+
+
+def _mean_over_depth(rows: Sequence[Mapping[str, Any]], name: str):
+    """The depth-weighted mean of one column over a set of layers.
+
+    What the profile row of ``InitialConditions`` has to carry, because
+    the export reads it rather than the layers.
+    """
+    total = weight = 0.0
+    upper = 0.0
+    for row in rows:
+        lower = row.get("Ldown")
+        lower = float(lower) if lower is not None else upper
+        thickness = max(lower - upper, 0.0)
+        upper = lower
+        value = row.get(name)
+        if value is None or thickness <= 0:
+            continue
+        total += float(value) * thickness
+        weight += thickness
+    return total / weight if weight else None
+
+
+def _layer_at(profile, depth):
+    """The soil layer that holds ``depth``, or the deepest one above it.
+
+    An initial-conditions layer and a soil layer are numbered separately
+    and need not line up, so they are matched by depth rather than by
+    index -- which is what a reader of the two files does.
+    """
+    if profile is None or depth is None:
+        return None
+    for layer in profile.layers:
+        bottom = _as_float(layer.get("SLB"))
+        if bottom is not None and bottom >= float(depth):
+            return layer
+    return profile.layers[-1] if profile.layers else None
 
 
 def map_experiment(

@@ -191,12 +191,24 @@ reads a DSSAT experiment, its soil and all of its weather, and writes it in
 one transaction: `BRPI0202` gives 440 rows and 136 overrides. `--ledger`
 writes the provenance of every value, `--dry-run` writes nothing.
 
-Two stages of the five are missing. `applicability.py` (stage 2) would
-refuse by name what `MasterInput` cannot hold, instead of failing somewhere
-inside the mapping. `roundtrip.py` (stage 5) is the comparison the import
-exists for -- run, import, export, run, compare at 1e-4 -- so **nothing
-yet checks that an imported experiment regenerates the file it came
-from.** That is the next thing to build, before adding more mapping rules.
+**`Importer/roundtrip.py` is the comparison, and it works.** It reads a
+`Summary.OUT` with the import's own ruler reader, compares two runs at
+1e-4 with dates exact, prepares a directory DSSAT can run the original in
+and writes its `DSSBatch`. On `BRPI0202` both sides give 8 runs.
+
+Its first use found four defects, and that is the argument for using it
+before writing any more mapping rules: `*FERTILIZERS` applications were
+being merged (`NICM` 70 against 50), `FAMP` went out as `nan` and killed
+the engine, standard mode was still on weather converter v1 and could not
+export at all, and `ListCultOption` was keyed per crop so four hybrids
+collapsed into one. `TODO.md` has each one and the differences still
+outstanding -- the station's elevation and longitude do not reach the
+`.WTH` header, which drags the whole water balance with it.
+
+Still missing: `applicability.py` (stage 2), which would refuse by name
+what `MasterInput` cannot hold instead of failing inside the mapping, and
+the driver chaining the five stages into one command. The driver is
+plumbing; the comparison was the part full of decisions.
 
 It needs no engine, so it is the one command a student on a locked-down
 Windows machine can try first, against their own `C:\DSSAT48` --

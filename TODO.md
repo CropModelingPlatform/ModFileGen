@@ -136,6 +136,92 @@ and linked to an issue or pull request when one exists.
   Documented in `docs/source/command_line.rst`, with the `bat` and `bash`
   forms, what the coverage line means, and the note that the comparison
   does not exist yet so the output should be read rather than trusted.
+- [x] Two deductions the import was leaving empty, both named by the
+  user. `InitialConditionsLayers.Lup` is deducible from `Ldown` -- the
+  first layer starts at the surface and each one starts where the one
+  above ends -- because DSSAT gives only the bottom (`ICBL`, as `SLB`
+  does in a `.SOL`). And `CropManagement.DHarvest`, the declared duration
+  from sowing, comes from `HDATE` when the experiment declares a harvest
+  and is **200** when it does not, which is harvest at maturity: the
+  value the fixture already uses, and better than 0, which the export
+  reads as "no duration" and would run the season to the end of the
+  simulation. Over the corpus, 678 crop-seasons take the 200 and the rest
+  get a real duration (157, 105, 73, 62, 44 days).
+
+- [x] **Stage 5 exists: `Importer/roundtrip.py`, and it works.** It reads
+  a `Summary.OUT` with the import's own ruler reader -- both sides by the
+  same reader, or the comparison compares two parsers -- compares two
+  runs variable by variable at
+  `abs(a - b) <= 1e-4 * max(1.0, abs(a), abs(b))`, with dates and counts
+  exact and a variable on one side only always a difference. It also
+  prepares a directory DSSAT can run the original experiment in and
+  writes the `DSSBatch`.
+
+  Run for real on `BRPI0202`: the original gives 8 runs
+  (HWAM 4329, 4358, 4559 kg/ha) and the regenerated database gives 8.
+
+  **Four defects in its first use, which is the whole argument for it.**
+
+  1. *In the import, and the worst of them.* `*FERTILIZERS` writes one row
+     per application, all under the same level number, and `parse_levels`
+     merged them: two nitrogen applications became one and `NICM` came out
+     70 against 50. Any section whose level number repeats on one ruler is
+     a list of operations, and the extra rows now go to `Level.rows`.
+     `BRPI0202` has 5 applications over 2 policies, and all 5 land.
+  2. *In the export.* `writeBlockFertilizer` wrote `FAMP` straight from
+     the row, and pandas turns a column with one NULL among several into a
+     float column whose NULL is NaN -- so `   nan` went into a field DSSAT
+     reads by position and the engine died on a floating-point exception,
+     exit 136. The same NaN defect as the weather writer's, in another
+     writer, and unreachable while every policy had one application.
+     `measured_amount` now falls back to the dictionary, as the K line
+     already did.
+  3. *In the export.* Standard mode still used weather converter **v1**
+     while the successive path has used v2 from the start -- so the two
+     paths described two different stations to one model, and v1 has no
+     `WEATHER_SITE_TABLE`, so standard mode could not export at all.
+     No test caught it because every DSSAT test and every run used the
+     successive path.
+  4. *In the import.* `ListCultOption` needs `CG` (the crop) and `DSCROP`
+     (the model family), and is keyed per cultivar and not per crop --
+     keyed on the crop, the four hybrids of `BRPI0202` collapsed into one.
+     `MODEL_FAMILY` maps a crop to its DSSAT plant model, from `SMODEL`
+     when the file declares one, and refuses a crop in neither rather
+     than guess: the wrong family is the wrong plant model.
+
+  Also found: `Soil` must carry the depth-weighted profile values, since
+  the export reads `Soil.bd` and `Soil.cf` directly; `RunoffTypes` needs
+  a row per curve number, because `SLRO` *is* the curve number while
+  `MasterInput` keeps a lookup; and the export's initial-conditions
+  writer reads `InitialConditions.*` joined to `SoilLayers`, so it never
+  looks at `InitialConditionsLayers` -- the profile row has to carry the
+  mean or the export has nothing to write.
+
+- [ ] What the round trip still reports on `BRPI0202`, in order of size.
+  `ELEV 580 -> 0.0` and `LONG -47.250 -> 1.000000`: the station's position
+  does not reach the generated `.WTH` header. `CO2EM 113.6 -> 0.0`.
+  `DRCM 45 -> 35`, `ESCM 123 -> 97`, `ETCM 306 -> 281`: the water balance,
+  which the elevation and the initial water both feed. `HWAM 4329 -> 4349`
+  is 0.46 % and is a consequence rather than a cause. Each is a mapping
+  gap with a name now, which is what stage 5 was for.
+
+- [ ] The driver and the guard that are still missing.
+  **`applicability.py`** (stage 2): an experiment DSSAT can express and
+  `MasterInput` cannot currently fails somewhere inside the mapping
+  instead of being refused by name before anything is read.
+  **The driver**: one command chaining run, import, export, run, compare.
+  The comparison -- the part full of decisions -- is done; the driver is
+  plumbing.
+
+- [ ] An X file whose dates are **relative** is refused rather than read.
+  When `PLANT`, `IRRIG` or `FERTI` is `D` in the simulation controls,
+  DSSAT writes the dates as days after planting and not as `yyddd`, so
+  `yyddd_to_date` raises on `'0'`, `'30'`, `'60'`. 141 of the 300 X files
+  fail to map for this reason. The fix is contained -- read the three
+  switches and treat the dates as offsets when they say `D` -- and it
+  roughly doubles the corpus the import covers. Nothing is written
+  wrongly meanwhile: the import stops.
+
 - [ ] The two stages still missing, and what each one blocks.
   **`applicability.py`** (stage 2): an experiment DSSAT can express and
   `MasterInput` cannot currently fails somewhere inside the mapping

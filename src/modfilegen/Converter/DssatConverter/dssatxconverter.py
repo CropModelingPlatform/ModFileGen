@@ -830,6 +830,19 @@ def writeBlockIrrigationWaterData(
     return fileContent
      
 
+def measured_amount(value, DT, champ):
+    """``value`` when it was measured, else the dictionary default.
+
+    ``pd.isna`` and not ``is None``: a column holding one NULL among
+    several rows comes back from pandas as a float column whose empty
+    cells are NaN, and a NaN formatted into a fixed-width field becomes
+    the characters ``nan`` in a number DSSAT reads by position.
+    """
+    if value is not None and not pd.isna(value):
+        return float(value)
+    return float(DT[DT["Champ"] == champ]["dv"].values[0])
+
+
 def writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection, Dv_ferti, parameter_resolver=None):
     """The dated inorganic fertiliser applications.
 
@@ -845,7 +858,8 @@ def writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, mas
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
     fetchAllQuery  = """SELECT SimUnitList.idsim, SimUnitList.StartYear, CropManagement.Sowingdate, InorganicFOperations.IFNumber,
                 InorganicFOperations.idFertInorg,
-                InorganicFOperations.N, InorganicFOperations.P, InorganicFOperations.Dferti FROM (InorganicFertilizationPolicy INNER JOIN 
+                InorganicFOperations.N, InorganicFOperations.P,
+                InorganicFOperations.K, InorganicFOperations.Dferti FROM (InorganicFertilizationPolicy INNER JOIN 
                 (CropManagement INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt) ON InorganicFertilizationPolicy.InorgFertiPolicyCode 
                 = CropManagement.InoFertiPolicyCode) INNER JOIN InorganicFOperations ON InorganicFertilizationPolicy.InorgFertiPolicyCode =
                 InorganicFOperations.InorgFertiPolicyCode Where Idsim ='%s' Order by InorganicFOperations.IFNumber;"""%(idSim)
@@ -878,11 +892,25 @@ def writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, mas
         fileContent += v_fmt_fertilizers["FDEP"].format(
             float(per_operation("DFERT"))
         )
-        fileContent += v_fmt_fertilizers["FAMN"].format(dataTable["N"].values[i])
-        fileContent += v_fmt_fertilizers["FAMP"].format(dataTable["P"].values[i])
-        rw = DT[DT["Champ"] == "AKFER"]
-        Dv = rw["dv"].values[0]
-        fileContent += v_fmt_fertilizers["FAMK"].format(float(Dv))
+        # A quantity that was not measured falls back to the dictionary,
+        # which is what the K line already did. The guard matters because
+        # pandas turns a column with one NULL among several rows into a
+        # float column whose NULL is NaN -- so `FAMP` came out as the six
+        # characters `   nan` in a field DSSAT reads by position, and the
+        # engine died on a floating-point exception. It cost nothing while
+        # every policy had a single application.
+        fileContent += v_fmt_fertilizers["FAMN"].format(
+            measured_amount(dataTable["N"].values[i], DT, "ANFER")
+        )
+        fileContent += v_fmt_fertilizers["FAMP"].format(
+            measured_amount(dataTable["P"].values[i], DT, "APFER")
+        )
+        fileContent += v_fmt_fertilizers["FAMK"].format(
+            measured_amount(
+                dataTable["K"].values[i] if "K" in dataTable else None,
+                DT, "AKFER",
+            )
+        )
         rw = DT[DT["Champ"] == "ACFER"]
         Dv = rw["dv"].values[0]
         fileContent += v_fmt_fertilizers["FAMC"].format(float(Dv))

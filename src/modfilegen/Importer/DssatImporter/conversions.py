@@ -25,6 +25,7 @@ __all__ = [
     "from_fine_earth",
     "wind_from_km_per_day",
     "available_water_percent",
+    "nitrogen_stock",
     "CLASSES",
 ]
 
@@ -120,6 +121,23 @@ def available_water_percent(
     return (float(water) - float(lower_limit)) / span * 100.0
 
 
+def nitrogen_stock(
+    concentration: Optional[float], bulk_density: Optional[float],
+    depth: Optional[float],
+) -> Optional[float]:
+    """``SNO3`` or ``SNH4`` back to the stock ``MasterInput`` holds.
+
+    Inverts the line ``dssatxconverter:writeBlockInitialConditionData``
+    writes: ``10 * Ninit / (bd * SoilTotalDepth)``. DSSAT wants a
+    concentration and the database keeps a stock, so the inverse needs
+    the profile's bulk density and total depth -- context, and the reason
+    the soil is mapped before the initial conditions.
+    """
+    if concentration is None or not bulk_density or not depth:
+        return None
+    return float(concentration) * float(bulk_density) * float(depth) / 10.0
+
+
 #: The conversion class of each inverse, for the ledger. ``NOT_INVERTIBLE``
 #: is not a defect: it is a loss of representation and not of behaviour, so
 #: the round trip still passes -- it is recorded so that a reader of the
@@ -130,4 +148,5 @@ CLASSES = {
     "from_fine_earth": Conversion.WITH_CONTEXT,
     "wind_from_km_per_day": Conversion.INVERTIBLE,
     "available_water_percent": Conversion.WITH_CONTEXT,
+    "nitrogen_stock": Conversion.WITH_CONTEXT,
 }
