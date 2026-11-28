@@ -63,6 +63,50 @@ and linked to an issue or pull request when one exists.
   daily rows over 1049 files and 212 stations, median 1096 rows per
   station, and a second experiment at the same station adds none of them.
 
+- [x] Stream A of the import is written:
+  `src/modfilegen/Importer/DssatImporter/fixed_format.py`, the module
+  every parser depends on. `Ruler.from_header` parses an `@` line into
+  columns and spans -- a column's field ends where its name ends and
+  begins where the previous name ended, which works because DSSAT
+  right-aligns the header over the same fields as the numbers, and
+  `TNAME....................` says the width out loud with its padding
+  dots. `Record` reads a data line against a ruler and hands out
+  `Sourced` values that already know their file, line and column, so no
+  value can reach the database without an origin. `sections()` yields the
+  `*NAME` blocks, and `Section.blocks()` pairs each ruler with the lines
+  that follow it -- a section may have several, as `*SOIL ANALYSIS` and
+  `*FIELDS` do.
+
+  **Validated against the real corpus, not only against excerpts.**
+  Reading all 300 X files gives 27 944 data lines and 215 762 fields, and
+  a span that swallowed two whitespace-separated tokens would be a
+  misalignment. After the two findings below, none remain except two
+  legitimate shapes: a free-text column holds spaces on purpose, and an
+  `*ENVIRONMENT MODIFICATIONS` factor is a method letter plus its value.
+
+  **Finding 1, a defect this would have had.** `!` in the first column
+  comments a DSSAT line out, and the corpus has 514 such lines over 82 of
+  the 300 files -- usually a commented-out *alternative* to the data
+  beside them, the same soil analysis with different organic carbon.
+  Reading one as data is worse than reading nothing, because the `!`
+  shifts every field by one character and the values come out plausible
+  and wrong. It showed up as 163 soil-analysis spans holding `'1    2'`.
+  `is_comment()` now skips them, in `sections()` and in `blocks()`.
+
+  **Finding 2, a limit rather than a defect.**
+  `*ENVIRONMENT MODIFICATIONS` is the one section whose header does not
+  describe its own fields: the factors are one-letter method plus value
+  pairs and the names are not aligned over them, so the generic rule
+  mis-splits the line. Asserted as it is rather than special-cased,
+  because the section has no home in `MasterInput` and is parsed only to
+  be refused by name. The test says so, so nobody spends a day on it.
+
+  The section name needed care too: `*TREATMENTS` is followed by
+  `-------------FACTOR LEVELS------------` in every file, and
+  `*EXP.DETAILS:` by a title. A name's own words are separated by one
+  space, so a colon or two spaces end it -- which gives exactly 16
+  distinct section names over the 300 files, one per `Level` class of the
+  IR plus the title.
 - [x] The two contract files of the import are written, which is what
   unblocks the six parallel work streams:
   `src/modfilegen/Importer/provenance.py` (`Origin`, `Sourced[T]`,
