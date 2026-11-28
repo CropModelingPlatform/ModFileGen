@@ -101,21 +101,46 @@ and linked to an issue or pull request when one exists.
   Also a real defect caught by its own test: `Experiment.level_for`'s
   error message called `points_at('N')`, and `N` is not a pointer, so the
   dangling-pointer diagnostic raised the wrong error.
-- [ ] **Roughly half the corpus cannot be round-tripped until
-  `MasterInput` can hold three weather columns.** Counted over the 1049
-  weather files of `dssat-csm-data`: `DEWP` in 448, `PAR` in 413, `EVAP`
-  in 235, and none of the three has anywhere to go (`Etppm` is a
-  reference ET, not pan evaporation). A regenerated `.WTH` without them
-  does not merely lose a column -- DSSAT computes those internally
-  instead of reading them, so the run changes, and the round trip would
-  report a difference caused by the import.
+- [x] `RAclimateD` holds `dewp`, `par` and `evap`
+  (`migrations/20261128_add_raclimated_dewp_par_evap.sql`), which unblocks
+  roughly half the corpus: over the 1049 weather files of
+  `dssat-csm-data`, `DEWP` appears in 448, `PAR` in 413 and `EVAP` in 235,
+  and none of them had anywhere to go. A regenerated `.WTH` missing one
+  does not merely lose a column -- DSSAT computes the quantity internally
+  instead of reading it, so the run changes.
 
-  So for now such an experiment is refused by name, with the column and
-  the file in the message. `BRPI0202` is unaffected: `BRPI0201.WTH`
-  carries `DATE SRAD TMAX TMIN RAIN` and nothing else, which is part of
-  why it is the right first experiment. Giving `RaClimateD` the three
-  columns is a later migration, and it is a real schema question rather
-  than an import one -- STICS and APSIM would want them too.
+  Each is defined as the quantity DSSAT's own column holds, so no
+  conversion is needed in either direction. `Etppm` was not reused for
+  `EVAP`: it is a reference evapotranspiration, which STICS and CELSIUS
+  read, and not pan evaporation. Dew point now joins `Tdewmin`, `Tdewmax`
+  and `vapeurp` as a fourth humidity representation, which is one more
+  than anybody would design -- but the file holds a dew point and this
+  schema stores what the file holds.
+
+  **The columns exposed a live defect.** The writer already read these
+  three names and already fell back when they were empty, so the branches
+  were unreachable; making them reachable showed that the guards tested
+  `is not None`, which a NaN passes. A column some days fill and others
+  leave empty comes back from pandas as a float column whose empty cells
+  are NaN, so every other day was written as `   nan` in a field DSSAT
+  reads by position. This was **already reachable through `rhum` and
+  `wind`**, which a partly measured series fills the same way.
+  `measured()` now treats NaN as absent. The `dewp` guard had the mirror
+  defect: a truthiness test, so 0.0 degC read as not measured and the
+  writer substituted the Tdew mean -- a plausible number in place of the
+  real one. Both have regression tests.
+
+  Verified: a real DSSAT v4.8 successive run gives the same yields as
+  before the migration, and no `nan` reaches any generated `.WTH`.
+- [x] The fixture is checked against the migrations rather than trusted.
+  `src/modfilegen/data_fixtures/masterinput/schema.sql` is written by
+  hand, not by replaying `migrations/`, so the two can drift apart in
+  silence and a converter would then be tested against a schema no real
+  database has. `tests/test_weather_optional_columns.py` lists every
+  migrated table and column with the migration that added it and asserts
+  the fixture carries it; a new migration adds a line there. All of them
+  were already present, which is the answer to "did we forget one".
+
   Its section 7 is the one to read before writing a mapping rule: some
   values do not cross unchanged, and **the inverse is derived from the
   export, not from the agronomy**. Every mapping rule names in its

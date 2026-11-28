@@ -363,7 +363,7 @@ in step over years.
 | `SH2O` interpolated between `SLLL` and `SDUL` | `dssatxconverter:initial_water_content` | `pct = (SH2O − SLLL) / (SDUL − SLLL) × 100` — **with context** |
 | `WIND = wind × 86.4`, printed `%6.0f` | `dssatweatherconverter_v2:_append_weather_rows` | `/ 86.4`. The stored m/s is **not** the original m/s, because DSSAT never held one: `173` km/day becomes 2.002315 m/s, not 2.0. But `2.002315 × 86.4` prints `173` again, so the file regenerates exactly and the run is identical. A loss of representation, not of behaviour. |
 | `DATE = yyddd` from `(year, DOY)` | same | `yyddd` carries two digits of year, so the century is **context**: it comes from the experiment's own years, not from the weather file |
-| `DEWP` from `(Tdewmin + Tdewmax) / 2` when no dew point is given | same | **not invertible**: a mean does not yield its two operands, and `RaClimateD` has no dew-point column. 448 of the 1049 weather files carry a `DEWP` column. |
+| `DEWP` from `(Tdewmin + Tdewmax) / 2` when `dewp` is empty | same | **direct** on the way in -- `RaClimateD.dewp` now exists, so an imported `DEWP` is stored as itself. The fallback is the non-invertible path, the same shape as `resolve_ssat`: a mean does not yield its two operands, so a database that fills `dewp` and one that derives it write the same file. |
 | `RESN = round(100 × NFerti, 2)` | `dssatxconverter:writeBlockResidues` | `/ 100`, **lossy by the rounding** |
 | `IDATE = sowingdate + DIrrigation` | `dssatxconverter:writeBlockIrrigationWaterData` | `DIrrigation = doy(IDATE) − sowingdate` — **with context**, the sowing date |
 | `SLDR` from `DrainFAO` through a 7-class table | `dssatsoilconverter:drainage_rate` | **many-to-one**: several classes can share an `SLDR` |
@@ -425,8 +425,8 @@ representable, and the import must say so **before writing anything**:
 - a sequence or rotation inside one X file, until the successive import is
   written.
 
-**Weather columns `MasterInput` has no home for.** This is the largest
-single gap, and it is not rare. Counted over the 1049 weather files of
+**The weather columns, all of which now have a home.** This was the largest
+single gap, and it was not rare. Counted over the 1049 weather files of
 `dssat-csm-data`:
 
 | column | files | `MasterInput` |
@@ -434,24 +434,29 @@ single gap, and it is not rare. Counted over the 1049 weather files of
 | `DATE`, `TMAX`, `TMIN` | 1049 | `w_date`, `tmax`, `tmin` |
 | `SRAD` | 1048 | `srad` |
 | `RAIN` | 1046 | `rain` |
-| `WIND` | 459 | `wind`, converted |
-| `DEWP` | 448 | **nothing** |
-| `PAR` | 413 | **nothing** |
+| `WIND` | 459 | `wind`, converted by 86.4 |
+| `DEWP` | 448 | `dewp` — added 2026-11-28 |
+| `PAR` | 413 | `par` — added 2026-11-28 |
 | `RHUM` | 260 | `rhum` |
-| `EVAP` | 235 | **nothing** (`Etppm` is a reference ET, not pan evaporation) |
+| `EVAP` | 235 | `evap` — added 2026-11-28 |
 
-A regenerated `.WTH` without `DEWP`, `PAR` or `EVAP` does not merely lose a
-column: DSSAT computes those internally instead of reading them, so the run
-changes. Dropping them silently would make the round trip report a
-difference whose cause is the import, which is the one outcome this design
-exists to prevent. So an experiment whose weather carries one of them is
-**refused by name**, with the column and the file in the message, until
-`MasterInput` has somewhere to put it.
+A regenerated `.WTH` missing one of these does not merely lose a column:
+DSSAT computes the quantity internally instead of reading it, so the run
+changes, and the round trip would report a difference whose cause was the
+import. `migrations/20261128_add_raclimated_dewp_par_evap.sql` gives the
+three their columns, defined as the quantity DSSAT's own column holds so
+that no conversion is needed either way. `Etppm` was not reused for `EVAP`:
+it is a reference evapotranspiration, which STICS and CELSIUS read, and not
+pan evaporation.
 
-`BRPI0202` is unaffected: `BRPI0201.WTH` carries `DATE SRAD TMAX TMIN RAIN`
-and nothing else, which is why it is the right first experiment. Roughly
-half the corpus is not, and the survey will say so rather than importing it
-wrongly.
+The DSSAT weather writer already read these three names and already fell
+back when they were empty; those branches were simply unreachable. Making
+them reachable exposed a defect that was already live for `rhum` and
+`wind`: the guards tested ``is not None``, which a NaN passes, so a column
+some days filled and others left empty was written as ``   nan`` in a field
+DSSAT reads by position. `measured()` now treats NaN as absent -- and a
+truthiness test on `dewp` had the same defect the other way round, reading
+0.0 degC as not measured.
 
 Each is a named specification in `applicability.py` with its own message,
 its own test, and a `survey()` that reports the whole corpus at once — the

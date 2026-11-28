@@ -178,7 +178,10 @@ CREATE TABLE "RAclimateD" (
     "Tdewmax" REAL,
     "Surfpress" REAL,
     vapeurp REAL,
-    co2 REAL
+    co2 REAL,
+    dewp REAL,
+    par REAL,
+    evap REAL
 );
 
 CREATE TABLE [RunoffTypes] (

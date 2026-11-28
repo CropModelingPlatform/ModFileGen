@@ -222,11 +222,29 @@ integer-valued variables compared exactly. `WIND` is the clearest case:
 173 km/day stores as 2.002315 m/s and not 2.0, because DSSAT never held a
 value in m/s -- and it reprints as 173, so the file regenerates exactly.
 
-**What blocks half the corpus**: `DEWP`, `PAR` and `EVAP` have no column
-in `RaClimateD`, and they appear in 448, 413 and 235 of the 1049 weather
-files. DSSAT computes them internally when they are absent, so dropping
-them changes the run; such an experiment is refused by name until the
-schema has somewhere to put them.
+**`DEWP`, `PAR` and `EVAP`** appear in 448, 413 and 235 of the 1049
+weather files, and `RAclimateD` had no column for any of them; DSSAT
+computes them internally when they are absent, so dropping them changes
+the run. `migrations/20261128_add_raclimated_dewp_par_evap.sql` adds the
+three, defined as the quantity DSSAT's own column holds so that no
+conversion is needed either way. `Etppm` is not `EVAP`: it is a reference
+ET, which STICS and CELSIUS read.
+
+That migration exposed a defect worth remembering, because its shape
+recurs: the weather writer's optional-column guards tested `is not None`,
+which a **NaN passes**. A column some days fill and others leave empty
+comes back from pandas as a float column whose empty cells are NaN, so
+every other day was written as `   nan` in a field DSSAT reads by
+position -- already live for `rhum` and `wind`. Use `pd.isna`, not `is
+not None`, and not truthiness either: the `dewp` guard was truthy, so
+0.0 degC read as not measured.
+
+**The fixture is checked against the migrations.**
+`data_fixtures/masterinput/schema.sql` is hand-written, not a replay of
+`migrations/`, so `tests/test_weather_optional_columns.py` lists every
+migrated table and column with the migration that added it. A new
+migration adds a line there, or the fixture silently drifts from every
+real database.
 
 **Which default, of the two.** `Variables` carries
 `Default_Value_Datamill` and `defaultValueOtherSource`, and **the other
