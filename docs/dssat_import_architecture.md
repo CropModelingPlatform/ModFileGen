@@ -1,7 +1,8 @@
 # `DssatImport`: functional and software architecture
 
-**Status.** Design, plus the first two streams of section 9. Written:
-`Importer/DssatImporter/fixed_format.py` (stream A) and the contract files
+**Status.** Design, plus streams A and B of section 9. Written:
+`fixed_format.py`, `sections.py` and `xfile.py`, which read all 300 X
+files of `dssat-csm-data` into `Experiment` values, and the contract files
 below. The two contract files are written --
 `Importer/provenance.py`, `Importer/changeset.py` and
 `Importer/DssatImporter/experiment.py`, with
@@ -130,8 +131,8 @@ src/modfilegen/
     DssatImporter/
       __init__.py
       fixed_format.py     (1) rulers, field readers, -99, comments -- written
-      sections.py         (1) the section registry; one parser per section
-      xfile.py            (1) text -> Experiment (drives the registry)
+      sections.py         (1) the registry; one parser per section -- written
+      xfile.py            (1) text -> Experiment, drives the registry -- written
       solfile.py          (1) text -> SoilProfile
       wthfile.py          (1) text -> WeatherSeries
       experiment.py       ( ) the IR: Experiment, Treatment, SoilProfile -- written

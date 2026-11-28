@@ -63,6 +63,55 @@ and linked to an issue or pull request when one exists.
   daily rows over 1049 files and 212 stations, median 1096 rows per
   station, and a second experiment at the same station adds none of them.
 
+- [x] Stream B is written: `sections.py` (a registry, one parser per
+  section, so adding a section is an entry and not an edit to a shared
+  branch) and `xfile.py` (text to `Experiment`). **All 300 X files of
+  `dssat-csm-data` read, 1818 treatments**, and five files report a
+  declared code that is not their own.
+
+  Getting from "BRPI0202 reads" to "the corpus reads" took seven findings,
+  each of which would otherwise have been a silently wrong number:
+
+  1. **The DOS end-of-file byte.** 257 of the 300 files carry `0x1A`,
+     which became a data line whose level number could not be parsed.
+     `is_blank` treats it as plumbing.
+  2. **Joined header names.** `CHT..CHNAME` is two columns, in 60 files.
+     A token splits on a run of two or more dots -- and the *last* name
+     of a token keeps the token's whole extent, because that is what the
+     padding of `TNAME....................` is for.
+  3. **Inline annotations.** Two files append `! 92% 90% 88% ...` to a
+     soil-analysis ruler *and* to its data line, which read as eight more
+     columns. A whitespace-delimited `!` starts a comment.
+  4. **Left-aligned fields wider than their header.** `ID_SOIL` is seven
+     characters of header over ten of value, in every file: the span
+     stopped inside `BRPI020002`. A field that ends mid-value takes the
+     whole run -- and the columns are walked with a cursor, because
+     reading each independently then started `FLNAME` three characters
+     early and gave `002 IRRIGATED EXPERIMENT`.
+  5. **A number is the last token of its field.** A `TNAME` written
+     without padding dots is narrower in the header than in the data, so
+     the next column's span began inside the name and held
+     `'Russet Burbank       1'`. Text keeps the whole field, since a name
+     may be several words; a number is one token.
+  6. **A ruler repeated per level.** `*INITIAL CONDITIONS` writes profile
+     1, its layers, profile 2, its layers. Deciding head from tail by
+     position put level 2's profile among level 1's layers and the level
+     vanished -- `BRPI0202` has two and only one was found. It is decided
+     by the ruler's columns instead.
+  7. **Undeclared columns, which is the rule working.** The reader
+     refuses a column no `Level` class declares, and the corpus named 24
+     of them: the mowing block of a perennial (`HMFRQ`, `HMGDD`, `HMCUT`,
+     `HMMOW`, `HRSPL`, `HMVS`, `AMVS`), the forecast block (`ENDAT`,
+     `SDUR`, `FODAT`, `FSTRYR`, `FENDYR`, `FWFILE`, `FONAME`), `FMOPT`,
+     `MODEL` as a variant of `SMODEL`, and `LONG` as the former spelling
+     of `VBOSE`.
+
+  `*SIMULATION CONTROLS` needed a parser of its own: its six sub-blocks
+  are one level -- DSSAT numbers them together as `SM` -- and each
+  block's ruler names the block in its second column, which is structure
+  like the level number and not a value. `*GENERAL` needed one too: it is
+  free-text blocks (`@PEOPLE`, `@ADDRESS`, `@SITE`, `@NOTES`) plus one
+  ordinary ruler for the plot geometry.
 - [x] Stream A of the import is written:
   `src/modfilegen/Importer/DssatImporter/fixed_format.py`, the module
   every parser depends on. `Ruler.from_header` parses an `@` line into

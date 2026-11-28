@@ -37,7 +37,10 @@ from modfilegen.Importer.provenance import Origin, Sourced, sourced
 
 __all__ = [
     "MISSING",
+    "PLUMBING",
+    "is_blank",
     "is_comment",
+    "without_inline_comment",
     "Column",
     "Ruler",
     "Record",
@@ -52,7 +55,31 @@ __all__ = [
 #: What DSSAT writes where nothing was measured.
 MISSING = "-99"
 
+#: Characters that are file plumbing rather than content. 0x1A is the DOS
+#: end-of-file marker, and 257 of the 300 X files of ``dssat-csm-data``
+#: carry it -- read as data it became a line of its own, and the level
+#: number of that line could not be parsed.
+PLUMBING = "\x1a\x00"
+
 _TOKEN = re.compile(r"\S+")
+
+#: Two or more dots inside a header token join two names: ``CHT..CHNAME``
+#: is CHT and CHNAME, which 60 of the corpus's X files write that way.
+_JOINED = re.compile(r"\.{2,}")
+
+#: A whitespace-delimited ``!`` starts a trailing comment, on a ruler and
+#: on a data line alike. Two files of the corpus annotate a soil analysis
+#: that way, with eight extra columns of alternative organic carbon.
+_INLINE_COMMENT = re.compile(r"\s!(\s|$)")
+
+
+def is_blank(line: str) -> bool:
+    """Whether a line holds nothing a reader should see.
+
+    Blank, or only file plumbing: a lone ``0x1A`` is how DOS marked the
+    end of a text file, and most of the corpus still carries one.
+    """
+    return not line.strip().strip(PLUMBING).strip()
 
 
 def is_absent(raw: Optional[str]) -> bool:
@@ -63,7 +90,7 @@ def is_absent(raw: Optional[str]) -> bool:
     """
     if raw is None:
         return True
-    text = raw.strip()
+    text = raw.strip().strip(PLUMBING).strip()
     if not text:
         return True
     try:
@@ -73,16 +100,28 @@ def is_absent(raw: Optional[str]) -> bool:
 
 
 def as_number(raw: Optional[str]) -> Optional[float]:
-    """A field as a number, or ``None`` when it says nothing."""
+    """A field as a number, or ``None`` when it says nothing.
+
+    The **last** whitespace-delimited token of the field, not the whole
+    of it. A right-aligned numeric field holds exactly one token, so this
+    changes nothing in the ordinary case -- and it recovers the value when
+    a neighbouring free-text column has spilled into the span.
+
+    That happens in the corpus: a ``TNAME`` written without padding dots
+    is narrower in the header than in the data, so the span of the column
+    after it begins inside the name and held
+    ``'Russet Burbank       1'``. Text columns keep the whole field, since
+    a name may be several words; a number is one token.
+    """
     if is_absent(raw):
         return None
-    return float(raw.strip())
+    return float(raw.split()[-1])
 
 
 def as_integer(raw: Optional[str]) -> Optional[int]:
     if is_absent(raw):
         return None
-    return int(float(raw.strip()))
+    return int(float(raw.split()[-1]))
 
 
 def as_text(raw: Optional[str]) -> Optional[str]:
@@ -110,7 +149,31 @@ class Column:
     end: Optional[int]
 
     def slice(self, line: str) -> str:
-        return line[self.start:] if self.end is None else line[self.start:self.end]
+        """The field of ``line``, extended if it would end mid-value.
+
+        The ruler rule -- a field ends where its name ends -- holds for a
+        right-aligned column, which is most of them. It fails for a wide
+        **left-aligned** text column whose name is shorter than its field,
+        and ``*FIELDS`` has one in every file of the corpus::
+
+            @L ID_FIELD WSTA....  ...  SLDP  ID_SOIL    FLNAME
+             1 BRPI0001 BRPI0201  ...   120  BRPI020001 RAINFED EXPERIMENT
+
+        ``ID_SOIL`` is seven characters of header over ten of value, so
+        the span stopped inside ``BRPI020002`` and read ``BRPI020``. The
+        repair is the one a person makes reading the file: when the field
+        ends in the middle of a run of non-space characters, take the
+        whole run. ``WSTA....`` shows DSSAT doing this deliberately with
+        padding dots where it remembered to.
+        """
+        if self.end is None:
+            return line[self.start:]
+        end = self.end
+        while end < len(line) and not line[end].isspace() and (
+            end > self.start and not line[end - 1].isspace()
+        ):
+            end += 1
+        return line[self.start:end]
 
 
 @dataclass(frozen=True)
@@ -135,21 +198,46 @@ class Ruler:
             raise ValueError(
                 f"not a ruler, a ruler starts with '@': {header!r}"
             )
+        header = without_inline_comment(header)
         tokens = list(_TOKEN.finditer(header))
-        columns: List[Column] = []
+        # (name, where its own text ends) for every name the header holds.
+        named: List[Tuple[str, int]] = []
         for index, token in enumerate(tokens):
             word = token.group()
-            start = 0 if index == 0 else tokens[index - 1].end()
-            end = None if index == len(tokens) - 1 else token.end()
             if index == 0:
                 # '@P' names a column, a bare '@' does not: the first line
                 # of *FIELDS numbers its levels, the PAREA line does not.
                 word = word.lstrip("@")
                 if not word:
                     continue
-            # 'TNAME....................' is TNAME, padded to its width.
-            name = word.rstrip(".")
-            columns.append(Column(name=name or word, start=start, end=end))
+            offset = token.start() + (len(token.group()) - len(word))
+            # 'TNAME....................' is TNAME, padded to its width;
+            # the second ruler of *FIELDS pads on the left instead,
+            # '...........XCRD', because its values are right-aligned; and
+            # 'CHT..CHNAME' is two names joined by the padding between
+            # them.
+            parts = [
+                part.strip(".") for part in _JOINED.split(word)
+                if part.strip(".")
+            ]
+            if not parts:
+                named.append((word, token.end()))
+                continue
+            cursor = 0
+            for index_in_word, part in enumerate(parts):
+                start_in_word = word.index(part, cursor)
+                cursor = start_in_word + len(part)
+                # The padding belongs to the name it pads, so the last
+                # name of a token keeps the token's whole extent -- which
+                # is the point of 'TNAME....................'. Only an
+                # earlier name of a joined token ends at its own text.
+                last = index_in_word == len(parts) - 1
+                named.append((part, token.end() if last else offset + cursor))
+        columns: List[Column] = []
+        for index, (name, ends) in enumerate(named):
+            start = 0 if index == 0 else named[index - 1][1]
+            end = None if index == len(named) - 1 else ends
+            columns.append(Column(name=name, start=start, end=end))
         return cls(columns=tuple(columns), line=line, text=header)
 
     @property
@@ -168,8 +256,31 @@ class Ruler:
         )
 
     def raw(self, line: str) -> Dict[str, str]:
-        """Every column of ``line``, as raw text."""
-        return {column.name: column.slice(line) for column in self.columns}
+        """Every column of ``line``, as raw text.
+
+        Walked in order with a cursor, because a field that had to be
+        extended past the end of its header -- see :meth:`Column.slice` --
+        moves where the next one begins. Reading each column independently
+        gave ``ID_SOIL`` its ten characters and then started ``FLNAME``
+        three characters too early, so the field name came out as
+        ``002 IRRIGATED EXPERIMENT``.
+        """
+        found: Dict[str, str] = {}
+        cursor = 0
+        for index, column in enumerate(self.columns):
+            start = max(column.start, cursor)
+            if column.end is None:
+                found[column.name] = line[start:]
+                cursor = len(line)
+                continue
+            end = max(column.end, start)
+            while end < len(line) and not line[end].isspace() and (
+                end > start and not line[end - 1].isspace()
+            ):
+                end += 1
+            found[column.name] = line[start:end]
+            cursor = end
+        return found
 
     def read(
         self,
@@ -208,7 +319,8 @@ class Record:
         )
 
     def raw(self, column: str) -> str:
-        return self.ruler.column(column).slice(self.line)
+        self.ruler.column(column)      # refuses an unknown name
+        return self.ruler.raw(self.line)[column]
 
     def _read(self, column: str, convert) -> Sourced:
         raw = self.raw(column)
@@ -232,9 +344,10 @@ class Record:
 
     def present(self) -> Tuple[str, ...]:
         """The columns of this line that say something."""
+        raw = self.ruler.raw(self.line)
         return tuple(
             column.name for column in self.ruler.columns
-            if not is_absent(column.slice(self.line))
+            if not is_absent(raw[column.name])
         )
 
     def fields(self, columns: Optional[Sequence[str]] = None) -> Dict[str, Sourced]:
@@ -246,6 +359,19 @@ class Record:
         """
         wanted = self.ruler.names if columns is None else columns
         return {name: self.text_of(name) for name in wanted}
+
+
+def without_inline_comment(line: str) -> str:
+    """``line`` up to a trailing ``!`` comment, if it has one.
+
+    ``@A  SABL ... SASC  !  92%  90% 88% ...`` annotates a soil analysis
+    with alternatives, on the ruler and on the data line both. Read as
+    columns, the annotation became eight more of them. A ``!`` only starts
+    a comment when whitespace precedes it, so a value or a name that
+    contains one is untouched.
+    """
+    found = _INLINE_COMMENT.search(line)
+    return line if found is None else line[:found.start()]
 
 
 def is_comment(line: str) -> bool:
@@ -298,8 +424,8 @@ class Section:
                 continue
             if text.lstrip().startswith("@"):
                 found.append((Ruler.from_header(text, line=number), []))
-            elif text.strip() and found:
-                found[-1][1].append((number, text))
+            elif not is_blank(text) and found:
+                found[-1][1].append((number, without_inline_comment(text)))
         return tuple((ruler, tuple(rows)) for ruler, rows in found)
 
 

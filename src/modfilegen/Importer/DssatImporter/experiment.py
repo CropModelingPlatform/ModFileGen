@@ -341,13 +341,21 @@ class SimulationControlLevel(Level):
         "PLANT", "IRRIG", "FERTI", "RESID", "HARVS",
         # OUTPUTS
         "FNAME", "OVVEW", "SUMRY", "FROPT", "GROUT", "CAOUT", "WAOUT",
-        "NIOUT", "MIOUT", "DIOUT", "VBOSE", "CHOUT", "OPOUT",
+        "NIOUT", "MIOUT", "DIOUT", "VBOSE", "CHOUT", "OPOUT", "FMOPT",
         # AUTOMATIC MANAGEMENT
         "PFRST", "PLAST", "PH2OL", "PH2OU", "PH2OD", "PSTMX", "PSTMN",
         "IMDEP", "ITHRL", "ITHRU", "IROFF", "IMETH", "IRAMT", "IREFF",
         "NMDEP", "NMTHR", "NAMNT", "NCODE", "NAOFF",
         "RIPCN", "RTIME", "RIDEP",
         "HFRST", "HLAST", "HPCNP", "HPCNR",
+        # The mowing block of a perennial -- alfalfa, bahia, bermudagrass.
+        "HMFRQ", "HMGDD", "HMCUT", "HMMOW", "HRSPL", "HMVS", "AMVS",
+        # The forecast block, in five files of the corpus.
+        "ENDAT", "SDUR", "FODAT", "FSTRYR", "FENDYR", "FWFILE", "FONAME",
+        # A variant spelling of SMODEL, in four files.
+        "MODEL",
+        # The former spelling of VBOSE, in the OUTPUTS block of one file.
+        "LONG",
     )
 
 
