@@ -1386,15 +1386,40 @@ def writeBlockEndFile(
             fileContent += "@  AUTOMATIC MANAGEMENT"
             fileContent += "\n"
             dssat_tableName1 = "dssat_x_automatic_planting"
-            fileContent += writeBlockAutomaticPlanting(dssat_tableName1, dssat_tableId1, idSim, modelDictionary_Connection, master_input_connection)
+            fileContent += writeBlockAutomaticPlanting(
+                dssat_tableName1, dssat_tableId1, idSim,
+                modelDictionary_Connection, master_input_connection,
+                control_overrides.get(dssat_tableName1)
+                if control_overrides else None,
+            )
             dssat_tableName1 = "dssat_x_automatic_irrigation"
-            fileContent += writeBlockAutomaticIrrigation(dssat_tableName1, dssat_tableId1, idSim, modelDictionary_Connection)
+            fileContent += writeBlockAutomaticIrrigation(
+                dssat_tableName1, dssat_tableId1, idSim,
+                modelDictionary_Connection,
+                control_overrides.get(dssat_tableName1)
+                if control_overrides else None,
+            )
             dssat_tableName1 = "dssat_x_automatic_nitrogen"
-            fileContent += writeBlockAutomaticNitrogen(dssat_tableName1, dssat_tableId1, idSim, modelDictionary_Connection)
+            fileContent += writeBlockAutomaticNitrogen(
+                dssat_tableName1, dssat_tableId1, idSim,
+                modelDictionary_Connection,
+                control_overrides.get(dssat_tableName1)
+                if control_overrides else None,
+            )
             dssat_tableName1 = "dssat_x_automatic_residues"
-            fileContent += writeBlockAutomaticResidue(dssat_tableName1, dssat_tableId1, idSim, modelDictionary_Connection)
+            fileContent += writeBlockAutomaticResidue(
+                dssat_tableName1, dssat_tableId1, idSim,
+                modelDictionary_Connection,
+                control_overrides.get(dssat_tableName1)
+                if control_overrides else None,
+            )
             dssat_tableName1 = "dssat_x_automatic_harvest"
-            fileContent += writeBlockAutomaticHarvest(dssat_tableName1, dssat_tableId1, idSim, modelDictionary_Connection, master_input_connection)
+            fileContent += writeBlockAutomaticHarvest(
+                dssat_tableName1, dssat_tableId1, idSim,
+                modelDictionary_Connection, master_input_connection,
+                control_overrides.get(dssat_tableName1)
+                if control_overrides else None,
+            )
             fileContent += "\n"
     return fileContent
 
@@ -1495,6 +1520,15 @@ OVERRIDABLE_TABLES = (
     "dssat_x_simulation_management",
     "dssat_x_simulation_outputs",
     "dssat_x_planting_detail",
+    # AUTOMATIC MANAGEMENT. Inert unless a switch of the MANAGEMENT block
+    # is 'A', and read from the ModelsDictionary alone until now -- so an
+    # imported experiment's planting window and harvest limits were
+    # silently replaced by defaults, and no override could reach them.
+    "dssat_x_automatic_planting",
+    "dssat_x_automatic_irrigation",
+    "dssat_x_automatic_nitrogen",
+    "dssat_x_automatic_residues",
+    "dssat_x_automatic_harvest",
 )
 
 
@@ -1883,7 +1917,7 @@ def planting_window_date(value, start_year):
     return f"{str(year)[2:4]}{day:03d}"
 
 
-def writeBlockAutomaticPlanting(dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection, master_input_connection):
+def writeBlockAutomaticPlanting(dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection, master_input_connection, overrides=None):
     fileContent = ""
     siteColumnsHeader = "@N PLANTING    PFRST PLAST PH2OL PH2OU PH2OD PSTMX PSTMN"
     dssat_queryRead = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
@@ -1893,130 +1927,106 @@ def writeBlockAutomaticPlanting(dssat_tableName, dssat_tableId, idSim, modelDict
     dataTable = pd.read_sql_query(fetchAllQuery, master_input_connection)
     
     fileContent += siteColumnsHeader + "\n"
-    rw = DT[DT["Champ"] == "LNSIM"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "LNSIM")
     fileContent += v_fmt_simulation["N"].format(float(Dv))
-    rw = DT[DT["Champ"] == "TITPLA"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "TITPLA")
     fileContent += v_fmt_simulation["PLANTING"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "PWDINF"]
     fileContent += v_fmt_simulation["PFRST"].format(
-        planting_window_date(rw["dv"].values[0], dataTable["StartYear"].values[0])
+        planting_window_date(
+            dictionary_or_override(DT, overrides, "PWDINF"),
+            dataTable["StartYear"].values[0],
+        )
     )
-    rw = DT[DT["Champ"] == "PWDINL"]
     fileContent += v_fmt_simulation["PLAST"].format(
-        planting_window_date(rw["dv"].values[0], dataTable["StartYear"].values[0])
+        planting_window_date(
+            dictionary_or_override(DT, overrides, "PWDINL"),
+            dataTable["StartYear"].values[0],
+        )
     )
-    rw = DT[DT["Champ"] == "SWPLTL"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "SWPLTL")
     fileContent += v_fmt_simulation["PH2OL"].format(int(Dv))
-    rw = DT[DT["Champ"] == "SWPLTH"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "SWPLTH")
     fileContent += v_fmt_simulation["PH2OU"].format(int(Dv))
-    rw = DT[DT["Champ"] == "SWPLTD"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "SWPLTD")
     fileContent += v_fmt_simulation["PH2OD"].format(int(Dv))
-    rw = DT[DT["Champ"] == "PTX"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "PTX")
     fileContent += v_fmt_simulation["PSTMX"].format(int(Dv))
-    rw = DT[DT["Champ"] == "PTTN"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "PTTN")
     fileContent += v_fmt_simulation["PSTMN"].format(int(Dv)) + "\n"
     return fileContent
 
 
 
-def writeBlockAutomaticIrrigation(dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection):
+def writeBlockAutomaticIrrigation(dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection, overrides=None):
     fileContent = ""
     siteColumnsHeader = "@N IRRIGATION  IMDEP ITHRL ITHRU IROFF IMETH IRAMT IREFF"
     dssat_queryRead = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
     fileContent += siteColumnsHeader + "\n"
-    rw = DT[DT["Champ"] == "LNSIM"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "LNSIM")
     fileContent += v_fmt_simulation["N"].format(float(Dv))
-    rw = DT[DT["Champ"] == "TITIRR"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "TITIRR")
     fileContent += v_fmt_simulation["IRRIGATION"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "DSOIL"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "DSOIL")
     fileContent += v_fmt_simulation["IMDEP"].format(int(Dv))
-    rw = DT[DT["Champ"] == "THETAC"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "THETAC")
     fileContent += v_fmt_simulation["ITHRL"].format(int(Dv))
-    rw = DT[DT["Champ"] == "IEPT"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "IEPT")
     fileContent += v_fmt_simulation["ITHRU"].format(int(Dv))
-    rw = DT[DT["Champ"] == "IOFF"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "IOFF")
     fileContent += v_fmt_simulation["IROFF"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "IAME"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "IAME")
     fileContent += v_fmt_simulation["IMETH"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "AIRAMT"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "AIRAMT")
     fileContent += v_fmt_simulation["IRAMT"].format(int(Dv))
-    rw = DT[DT["Champ"] == "EFFIRR"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "EFFIRR")
     fileContent += v_fmt_simulation["IREFF"].format(float(Dv)) + "\n"
     return fileContent
 
 
-def writeBlockAutomaticNitrogen(dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection):
+def writeBlockAutomaticNitrogen(dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection, overrides=None):
     fileContent = ""
     siteColumnsHeader = "@N NITROGEN    NMDEP NMTHR NAMNT NCODE NAOFF"
     dssat_queryRead = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
     fileContent += siteColumnsHeader + "\n"
-    rw = DT[DT["Champ"] == "LNSIM"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "LNSIM")
     fileContent += v_fmt_simulation["N"].format(float(Dv))
-    rw = DT[DT["Champ"] == "TITNIT"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "TITNIT")
     fileContent += v_fmt_simulation["NITROGEN"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "DSOILN"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "DSOILN")
     fileContent += v_fmt_simulation["NMDEP"].format(int(Dv))
-    rw = DT[DT["Champ"] == "SOILNC"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "SOILNC")
     fileContent += v_fmt_simulation["NMTHR"].format(int(Dv))
-    rw = DT[DT["Champ"] == "SOILNX"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "SOILNX")
     fileContent += v_fmt_simulation["NAMNT"].format(int(Dv))
-    rw = DT[DT["Champ"] == "NCODE"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "NCODE")
     fileContent += v_fmt_simulation["NCODE"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "NEND"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "NEND")
     fileContent += v_fmt_simulation["NAOFF"].format(Dv.strip()) + "\n"
     return fileContent
     
 
-def writeBlockAutomaticResidue(dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection):
+def writeBlockAutomaticResidue(dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection, overrides=None):
     fileContent = ""
     siteColumnsHeader = "@N RESIDUES    RIPCN RTIME RIDEP"
     dssat_queryRead = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
     fileContent += siteColumnsHeader + "\n"
-    rw = DT[DT["Champ"] == "LNSIM"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "LNSIM")
     fileContent += v_fmt_simulation["N"].format(float(Dv))
-    rw = DT[DT["Champ"] == "TITRES"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "TITRES")
     fileContent += v_fmt_simulation["RESIDUES"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "RIP"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "RIP")
     fileContent += v_fmt_simulation["RIPCN"].format(int(Dv))
-    rw = DT[DT["Champ"] == "NRESDL"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "NRESDL")
     fileContent += v_fmt_simulation["RTIME"].format(int(Dv))
-    rw = DT[DT["Champ"] == "DRESMG"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "DRESMG")
     fileContent += v_fmt_simulation["RIDEP"].format(int(Dv)) + "\n"
     return fileContent
 
 
-def writeBlockAutomaticHarvest(dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection, master_input_connection):
+def writeBlockAutomaticHarvest(dssat_tableName, dssat_tableId, idSim, modelDictionary_Connection, master_input_connection, overrides=None):
     fileContent = ""
     siteColumnsHeader = "@N HARVEST     HFRST HLAST HPCNP HPCNR"
     dssat_queryRead = "Select Champ, Default_Value_Datamill, Variables.defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
@@ -2024,21 +2034,16 @@ def writeBlockAutomaticHarvest(dssat_tableName, dssat_tableId, idSim, modelDicti
     fileContent += siteColumnsHeader + "\n"
     fetchAllQuery = "SELECT SimUnitList.idsim, SimUnitList.EndYear,SimUnitList.EndDay FROM SimUnitList  Where Idsim ='%s';"%(idSim)
     dataTable = pd.read_sql_query(fetchAllQuery, master_input_connection)
-    rw = DT[DT["Champ"] == "LNSIM"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "LNSIM")
     fileContent += v_fmt_simulation["N"].format(float(Dv))
-    rw = DT[DT["Champ"] == "TITHAR"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "TITHAR")
     fileContent += v_fmt_simulation["HARVEST"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "HDLAY"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "HDLAY")
     fileContent += v_fmt_simulation["HFRST"].format(Dv.strip())
     fileContent += v_fmt_simulation["HLAST"].format(str(dataTable["EndYear"].values[0])[2:4] + str(dataTable["EndDay"].values[0]).rjust(3, "0"))
-    rw = DT[DT["Champ"] == "HPP"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "HPP")
     fileContent += v_fmt_simulation["HPCNP"].format(int(Dv))
-    rw = DT[DT["Champ"] == "HRP"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "HRP")
     fileContent += v_fmt_simulation["HPCNR"].format(int(Dv)) + "\n"
     return fileContent
 

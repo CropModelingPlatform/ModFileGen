@@ -315,6 +315,38 @@ and linked to an issue or pull request when one exists.
   and on an experiment with `START = E` it changes the simulation window
   and the planting date both.
 
+- [x] The five `AUTOMATIC MANAGEMENT` tables are overridable and mapped.
+  They were read from the ModelsDictionary alone, so an imported
+  experiment's planting window and irrigation thresholds were silently
+  replaced by defaults and no override could reach them --
+  `PFRST/PLAST 02072/02072` came out `02161/02175`, and `IMDEP`,
+  `IMETH`, `IREFF` were the dictionary's.
+
+  `OVERRIDABLE_TABLES` now has eleven entries, the 33 Champs of the five
+  writers go through `dictionary_or_override`, and `CONTROL_CHAMPS` maps
+  the 25 file columns to them. The column and the Champ differ for nearly
+  every one -- `PFRST` is `PWDINF`, `ITHRL` is `THETAC`, `NAMNT` is
+  `SOILNX` -- which is the Champ rule at its most literal.
+
+  Inert on `BRPI0202`, which plants, irrigates and fertilises on reported
+  dates, so the difference count stays at 259; decisive for an experiment
+  that uses automatic planting or harvest. The coverage moved from 99
+  mapped and 92 dropped to **129 mapped and 67 dropped**, and the
+  overrides from 153 to 193.
+
+  Two things found on the way. `PWDINF` and `PWDINL` inlined their
+  dictionary read into the call -- `planting_window_date(rw["dv"]...)` --
+  so they slipped past the routing and kept the default; they are the
+  reason the planting window was still wrong after the first pass.
+  And `HLAST` is deliberately not mapped: the writer takes the last
+  harvest day from the simulation's own end, so the Champ `HLATE` it
+  would name is dead code and an override of it would be inert.
+
+  A test had to change with this, in the healthy direction:
+  `test_a_row_for_a_table_no_writer_honours_is_simply_not_loaded` used
+  `dssat_x_automatic_planting` as its example of a table nobody honours.
+  It now uses `dssat_x_field`, where `FLDT` still cannot be overridden.
+
 - [ ] **`applicability.py`** (stage 2) is the one piece still missing: an
   experiment DSSAT can express and `MasterInput` cannot fails somewhere
   inside the mapping instead of being refused by name before anything is

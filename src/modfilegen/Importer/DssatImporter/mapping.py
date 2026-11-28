@@ -143,6 +143,41 @@ CONTROL_CHAMPS: Mapping[str, Tuple[str, str]] = {
     "VBOSE": ("dssat_x_simulation_outputs", "VBOSE"),
     "CHOUT": ("dssat_x_simulation_outputs", "CHOUT"),
     "OPOUT": ("dssat_x_simulation_outputs", "OPOUT"),
+    # AUTOMATIC MANAGEMENT. Inert unless a switch of the MANAGEMENT block
+    # is 'A' -- BRPI0202 plants, irrigates and fertilises on reported
+    # dates, so its planting window changes nothing there -- and decisive
+    # for an experiment that does use automatic planting or harvest. The
+    # column and the Champ differ for nearly all of them, which is the
+    # Champ rule at its most literal.
+    "PFRST": ("dssat_x_automatic_planting", "PWDINF"),
+    "PLAST": ("dssat_x_automatic_planting", "PWDINL"),
+    "PH2OL": ("dssat_x_automatic_planting", "SWPLTL"),
+    "PH2OU": ("dssat_x_automatic_planting", "SWPLTH"),
+    "PH2OD": ("dssat_x_automatic_planting", "SWPLTD"),
+    "PSTMX": ("dssat_x_automatic_planting", "PTX"),
+    "PSTMN": ("dssat_x_automatic_planting", "PTTN"),
+    "IMDEP": ("dssat_x_automatic_irrigation", "DSOIL"),
+    "ITHRL": ("dssat_x_automatic_irrigation", "THETAC"),
+    "ITHRU": ("dssat_x_automatic_irrigation", "IEPT"),
+    "IROFF": ("dssat_x_automatic_irrigation", "IOFF"),
+    "IMETH": ("dssat_x_automatic_irrigation", "IAME"),
+    "IRAMT": ("dssat_x_automatic_irrigation", "AIRAMT"),
+    "IREFF": ("dssat_x_automatic_irrigation", "EFFIRR"),
+    "NMDEP": ("dssat_x_automatic_nitrogen", "DSOILN"),
+    "NMTHR": ("dssat_x_automatic_nitrogen", "SOILNC"),
+    "NAMNT": ("dssat_x_automatic_nitrogen", "SOILNX"),
+    "NCODE": ("dssat_x_automatic_nitrogen", "NCODE"),
+    "NAOFF": ("dssat_x_automatic_nitrogen", "NEND"),
+    "RIPCN": ("dssat_x_automatic_residues", "RIP"),
+    "RTIME": ("dssat_x_automatic_residues", "NRESDL"),
+    "RIDEP": ("dssat_x_automatic_residues", "DRESMG"),
+    "HFRST": ("dssat_x_automatic_harvest", "HDLAY"),
+    "HPCNP": ("dssat_x_automatic_harvest", "HPP"),
+    "HPCNR": ("dssat_x_automatic_harvest", "HRP"),
+    # HLAST is not here: the writer takes the last harvest day from the
+    # simulation's own end, so the Champ HLATE it would name is dead code
+    # and an override of it would be inert. Declared dropped, with that
+    # as the reason.
 }
 
 #: Which DSSAT model family grows a crop, so that the export can find the

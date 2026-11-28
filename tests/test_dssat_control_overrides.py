@@ -278,15 +278,23 @@ def test_a_row_for_a_table_no_writer_honours_is_simply_not_loaded(connections):
     tables the converter declares in OVERRIDABLE_TABLES, so a row naming
     another one is never read. It is not refused and it has no effect --
     which is why wiring the export matters before an import writes such
-    rows."""
+    rows.
+
+    The example used to be ``dssat_x_automatic_planting``, and it had to
+    change because that table is now honoured -- which is the healthy
+    direction for this test to break in. ``dssat_x_field`` is the current
+    one: ``writeBlockField`` reads it from the dictionary alone, so
+    ``FLDT``, the drainage type, cannot be overridden.
+    """
     master, dictionary = connections
 
     resolver = resolver_with(master, dictionary, {
-        ("dssat_x_automatic_planting", "PWDINF", 1): "5161",
+        ("dssat_x_field", "FLDT", 1): "DR001",
     })
     resolved = dssatxconverter.crop_season_overrides(resolver, MANAGEMENT, 1, 1)
 
-    assert "dssat_x_automatic_planting" not in resolved
+    assert "dssat_x_field" not in resolved
+    assert "dssat_x_automatic_planting" in resolved
 
 
 def test_a_declared_table_the_dictionary_does_not_define_says_so(connections):
