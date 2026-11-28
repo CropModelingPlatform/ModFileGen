@@ -645,6 +645,20 @@ def main():
                 print("No data to process.")
                 return
 
+        # The summary is announced only once it exists. It used to be
+        # printed here unconditionally, so a run in which every
+        # simulation failed said "Results saved to ..." and then died on a
+        # FileNotFoundError for that very file -- the message contradicted
+        # the traceback three lines below it.
+        if not os.path.exists(result_path):
+            print(
+                f"No summary was written to {result_path}: every simulation"
+                " failed. The errors above say why, and the intermediate"
+                " files are kept under the scratch directory.",
+                flush=True,
+            )
+            print(f"DSSAT total time: {time()-start:.2f}s", flush=True)
+            return
         print(f"✅ Results saved to {result_path}", flush=True)
         if dailyoutput == 1:
             if daily_table_initialized:

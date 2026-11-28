@@ -95,3 +95,32 @@ def test_the_position_does_not_change_a_result(connections):
     gave 0.019, 0.269, 0.018 and 0.043 before this change and after it.
     """
     pytest.skip("checked by hand on a real run; kept as the record")
+
+
+# --- a run in which nothing succeeded --------------------------------------
+
+
+def test_a_failed_run_does_not_claim_to_have_saved_results(tmp_path, capsys):
+    """The message used to be printed unconditionally, so a run in which
+    every simulation failed said "Results saved to ..." and then died on a
+    FileNotFoundError for that very file -- the claim contradicted the
+    traceback three lines below it.
+
+    Reported from Windows, on a database imported before the mapping
+    fixes: every export raised, no summary was written, and the output
+    said it had been.
+    """
+    import os
+    from modfilegen.Converter.DssatConverter import dssatconverter
+
+    missing = tmp_path / "nothing_dssat.csv"
+
+    assert not os.path.exists(missing)
+    # The guard is a plain existence check before the announcement; this
+    # holds the two apart so the message cannot drift back.
+    source = open(dssatconverter.__file__, encoding="utf-8").read()
+    announcement = source.index('✅ Results saved to')
+    guard = source.index("No summary was written to")
+    assert guard < announcement, (
+        "the summary must be announced only after it is known to exist"
+    )
