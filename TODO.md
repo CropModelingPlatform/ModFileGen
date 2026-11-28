@@ -281,13 +281,24 @@ and linked to an issue or pull request when one exists.
   a layered initial state is silently flattened for them, which is the
   same defect the round trip found in DSSAT.
 
-- [ ] The driver and the guard that are still missing.
-  **`applicability.py`** (stage 2): an experiment DSSAT can express and
-  `MasterInput` cannot currently fails somewhere inside the mapping
-  instead of being refused by name before anything is read.
-  **The driver**: one command chaining run, import, export, run, compare.
-  The comparison -- the part full of decisions -- is done; the driver is
-  plumbing.
+- [x] **`agriscale roundtrip` chains the five stages.** Run the original,
+  import, regenerate, run again, compare -- `0` when every output
+  variable agrees, `1` when one does not or a step failed, `2` on bad
+  options, so it can be run over a corpus and the failures counted. On
+  `BRPI0202`: 8 runs each side, 259 differences.
+
+  The database given is **copied** under `--out` and never changed, so a
+  round trip is repeatable and needs no `--replace`. And the options of
+  the inner run are parsed by `agriscale run`'s own parser rather than
+  assembled by hand -- built by hand, `--threads` and `--parts` came
+  through as `None` and the run died multiplying them.
+
+- [ ] **`applicability.py`** (stage 2) is the one piece still missing: an
+  experiment DSSAT can express and `MasterInput` cannot fails somewhere
+  inside the mapping instead of being refused by name before anything is
+  read. The clearest case today is a cultivar whose genotype is not in
+  the available `.CUL` -- the import accepts it and DSSAT dies at run
+  time on a genotype it cannot find.
 
 - [ ] An X file whose dates are **relative** is refused rather than read.
   When `PLANT`, `IRRIG` or `FERTI` is `D` in the simulation controls,

@@ -284,8 +284,50 @@ way to see what an experiment would become.
    database and for the provenance it reports, and its output should be
    read rather than trusted.
 
-Running the original, and comparing
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The whole loop, in one command
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``agriscale roundtrip`` runs the experiment as DSSAT received it, imports
+it, regenerates it, runs it again and compares the two:
+
+.. code-block:: bat
+
+    uv run agriscale roundtrip C:\DSSAT48\Maize\BRPI0202.MZX ^
+        --master-input data\masterinput.db ^
+        --models-dictionary data\modelsdictionary.db ^
+        --cultivars src\modfilegen\data_fixtures\cultivars\dssat ^
+        --out runs\roundtrip
+
+::
+
+    BRPI0202MZ  MAIZE IRRIGATED AND RAINFALL
+    1/4  running the original
+         8 run(s)
+    2/4  importing
+         447 rows, 145 overrides
+    3/4  exporting and running again
+         8 run(s)
+    4/4  comparing
+         259 output variable(s) did not survive
+           run 1 CWAM: '10788' became '10757' (differs, and is compared exactly)
+           ...
+
+**The verdict is on the outputs, never on the input files.** A regenerated
+X file is not meant to be byte-identical: the treatment vectors flatten
+into one simulation each, the sections come in another order, and ``-99``
+and a blank are the same value.
+
+The exit status is ``0`` when every output variable agrees, ``1`` when one
+does not or a step failed, and ``2`` when the options were wrong -- so it
+can be run over a corpus and the failures counted.
+
+The database you give is **copied** under ``--out`` and never changed, so a
+round trip is repeatable and leaves nothing behind. ``--ledger`` writes the
+import's provenance, and ``--max-differences`` raises the twenty lines it
+prints by default.
+
+Running the original alone
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``agriscale run`` runs what ModFileGen generates. ``tools/run_original.py``
 runs the experiment as DSSAT received it, so that the two can be compared
