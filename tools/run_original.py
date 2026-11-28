@@ -100,6 +100,10 @@ def main(argv=None):
             field.get("WSTA") for field in experiment.fields_.values()
             if field.get("WSTA")
         }),
+        crops=sorted({
+            cultivar.get("CR") or experiment.crop
+            for cultivar in experiment.cultivars.values()
+        } or {experiment.crop}),
     )
     treatments = [
         treatment.get("N", treatment.number)

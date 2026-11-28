@@ -210,3 +210,35 @@ def test_everything_the_run_needs_is_copied_in(tmp_path):
     assert copied == {
         "BRPI0202.MZX", "BR.SOL", "BRPI0201.WTH", "MZCER048.CUL",
     }
+
+
+def test_only_the_experiment_s_own_crops_are_copied(tmp_path):
+    """Copying the whole genotype folder worked and was misleading: a
+    maize experiment came with cassava, millet, peanut and sorghum beside
+    it, and a reader naturally asked which of them it grew."""
+    corpus = tmp_path / "corpus"
+    (corpus / "Maize").mkdir(parents=True)
+    (corpus / "Soil").mkdir()
+    (corpus / "Weather").mkdir()
+    (corpus / "cultivars").mkdir()
+    (corpus / "Maize" / "BRPI0202.MZX").write_text("*EXP.DETAILS: x\n")
+    for name in ("MZCER048.CUL", "MZCER048.SPE", "PNGRO048.CUL",
+                 "CSCAS048.CUL", "SGCER048.SPE"):
+        (corpus / "cultivars" / name).write_text("*CULTIVARS\n")
+
+    into = rt.prepare_original(
+        corpus / "Maize" / "BRPI0202.MZX", corpus / "Soil",
+        corpus / "Weather", corpus / "cultivars", tmp_path / "maize",
+        crops=["MZ"],
+    )
+    everything = rt.prepare_original(
+        corpus / "Maize" / "BRPI0202.MZX", corpus / "Soil",
+        corpus / "Weather", corpus / "cultivars", tmp_path / "all",
+    )
+
+    assert {path.name for path in into.iterdir()} == {
+        "BRPI0202.MZX", "MZCER048.CUL", "MZCER048.SPE",
+    }
+    # No crop named: keep them all, which is the safe answer when the
+    # naming is not DSSAT's.
+    assert len(list(everything.iterdir())) == 6

@@ -206,12 +206,21 @@ CULTIVAR_SUFFIXES = (".CUL", ".ECO", ".SPE")
 def prepare_original(
     x_file, soil_directory, weather_directory, cultivars, into,
     soil_codes: Sequence[str] = (), stations: Sequence[str] = (),
+    crops: Sequence[str] = (),
 ) -> Path:
     """A directory DSSAT can run the original experiment in.
 
     Everything is copied in: DSSAT resolves the soil and the weather from
     its working directory, so a run that referenced the corpus in place
     would depend on a path and on DSSAT's own configuration file.
+
+    ``crops`` keeps the genotype files to those of the experiment's own
+    crops -- DSSAT names them by crop code, ``MZCER048`` for maize -- so
+    that the directory says what the experiment uses. Copying the whole
+    folder worked and was misleading: a maize experiment came with
+    cassava, millet, peanut and sorghum beside it, and a reader naturally
+    asked which of them the experiment grew. Empty keeps them all, which
+    is the safe answer when the naming is not DSSAT's.
     """
     import shutil
 
@@ -229,9 +238,13 @@ def prepare_original(
             f"{station[:4].upper()}*.WTH"
         )):
             shutil.copy(source, into / source.name)
+    wanted = tuple(code[:2].upper() for code in crops if code)
     for source in sorted(Path(cultivars).iterdir()):
-        if source.suffix.upper() in CULTIVAR_SUFFIXES:
-            shutil.copy(source, into / source.name)
+        if source.suffix.upper() not in CULTIVAR_SUFFIXES:
+            continue
+        if wanted and not source.name.upper().startswith(wanted):
+            continue
+        shutil.copy(source, into / source.name)
     return into
 
 
