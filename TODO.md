@@ -604,12 +604,57 @@ and linked to an issue or pull request when one exists.
   **The TODO this replaces claimed 141 files and was wrong**: `PLANT`
   never takes `D` -- `IPLTI` has no such branch and the corpus writes only
   `A` or `R` for it -- and relative dates were not among the mapping
-  failures at all. The corpus maps 171 of 238 applicable experiments; the
-  67 that do not are, in order: 32 reading a column no level declares
-  (mostly `*RESIDUES AND ORGANIC FERTILIZER`), 16 whose station measures a
-  day twice with different values, 10 producing `InitialConditions`
-  twice, 2 a soil parameter twice with different values, 2 naming a soil
-  profile no `.SOL` holds, 1 naming a station with no file.
+  failures at all.
+
+- [x] **The residues are mapped.** `*RESIDUES AND ORGANIC FERTILIZER` was
+  parsed -- `ResidueLevel` declares all ten columns, one ruler over the
+  113 files that have the section -- and then never used, so none of its
+  columns reached a coverage state and `build()` refused the import.
+  That was **32 of the corpus's failures**, reported as "read columns it
+  never declared", which named the symptom and not the cause.
+
+  The mapping is the inverse of `writeBlockResidues`, which is what
+  settles each conversion: `RDATE` → `Dferti` through `cv.day_offset`
+  (the `RESID` switch takes `D` as well), `RAMT` → `Qmanure`, `RESN` and
+  `RESP` → `NFerti`/`PFerti` **as fractions**, since the export writes
+  `100 * NFerti`, and `RDEP` → `In_OnManure`, where 0 is on the surface.
+  `RESK`, `RINP`, `RMET` and the depth itself (Champ `DEPRES`) are
+  operation overrides, which is where the export already reads them.
+  `RINP` of 100 stores nothing, because 100 is its
+  `defaultValueOtherSource` -- the delta rule.
+
+  `RCOD` becomes a `ListResidues` row, as `RunoffTypes` and
+  `ListCultivars` already do, keyed by the material **and** the
+  placement (`RE001_in`): MasterInput separates the two, and the
+  fixture's own rows pair `RE001` on the surface with `RE001` ploughed
+  in. The Celsius and STICS columns stay empty -- DSSAT says what its own
+  code is and nothing about theirs, and a guess would enter a table their
+  converters read as fact. `CNferti` stays null for the same reason: a
+  DSSAT X file gives a nitrogen percentage and no carbon one.
+
+  Two export defects came out with it. `DEPRES` was chosen by
+  `In_OnManure == 0` while the column holds the strings `'in'` and
+  `'on'`, so the test was never true and a surface application was given
+  a tillage pass's depth; and `100 * PFerti` raised a `TypeError` on a
+  concentration never measured, which `RESP` is in most of the corpus.
+  Both are fixed, and the fixture's successive run is unchanged at 0.019,
+  0.269, 0.018, 0.043.
+
+  The corpus now maps **201 of 238** applicable experiments, up from 171.
+  The 37 that do not are, in order: 16 whose station measures a day twice
+  with different values, 12 producing `InitialConditions` twice, 2 a soil
+  parameter twice with different values, 2 naming a soil profile no
+  `.SOL` holds, 1 naming a station with no file.
+
+- [ ] An organic application needs a tillage policy to be **exported**.
+  `writeBlockResidues` begins its query `SoilTillageOperations INNER JOIN
+  CropManagement`, because the dictionary's rule for `DEPRES` reads the
+  depth from a tillage pass. 304 treatments of the corpus apply residues
+  without tilling, so their applications now import and would export as
+  nothing -- a silent loss on the way back. Now that `DEPRES` is an
+  override the join has no reason to be inner: a `LEFT JOIN` with the
+  override as the depth would do, and the fallback only matters for a
+  management that has both.
 
 - [ ] The two stages still missing, and what each one blocks.
   **`applicability.py`** (stage 2): an experiment DSSAT can express and

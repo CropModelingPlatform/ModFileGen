@@ -69,3 +69,76 @@ def test_each_line_carries_its_own_residue_code(connections):
     codes = [line.split()[2] for line in data]
     assert all(code.strip() for code in codes), codes
     assert len(set(codes)) == 1, "both applications use the same residue type"
+
+
+def test_a_surface_application_is_written_at_depth_zero(connections):
+    """The dictionary's rule for DEPRES is "if In_OnManure is 'on' then 0,
+    else the tillage pass's DepthResLow". In_OnManure holds the strings
+    'in' and 'on', so the test used to be `== 0` and was never true: a
+    surface application was given a tillage depth."""
+    master, dictionary = connections
+    idsim = "5.925_6.025_2001_FERT_MIN_ORG_2"
+    master.execute("UPDATE OrganicFOperations SET In_OnManure = 'on'")
+    master.execute("UPDATE SoilTillageOperations SET DepthResLow = 25")
+    master.commit()
+
+    block = writeBlockResidues(
+        "dssat_x_residues", idsim, "dssat_x_exp_id", dictionary, master)
+
+    data = [line for line in block.splitlines()
+            if line.strip() and not line.startswith(("*", "@"))]
+    # Column RDEP, eighth field after the level number.
+    assert [line.split()[8] for line in data] == ["0", "0"], data
+
+
+def test_a_concentration_never_measured_is_written_as_the_marker(connections):
+    """RESP is -99 in most of the corpus, so an imported application has a
+    NULL PFerti. `100 * None` raised a TypeError out of the export."""
+    master, dictionary = connections
+    idsim = "5.925_6.025_2001_FERT_MIN_ORG_2"
+    master.execute("UPDATE OrganicFOperations SET PFerti = NULL")
+    master.commit()
+
+    block = writeBlockResidues(
+        "dssat_x_residues", idsim, "dssat_x_exp_id", dictionary, master)
+
+    data = [line for line in block.splitlines()
+            if line.strip() and not line.startswith(("*", "@"))]
+    assert "nan" not in block
+    # Column RESP, fifth field after the level number.
+    assert [line.split()[5] for line in data] == ["-99", "-99"], data
+
+
+def test_the_incorporation_depth_can_be_overridden_per_application(connections):
+    """What makes the import round-trip: the depth belongs to the single
+    application, and only an override can carry back what the file said."""
+    master, dictionary = connections
+    idsim = "5.925_6.025_2001_FERT_MIN_ORG_2"
+    operation = master.execute(
+        """SELECT OrganicFOperations.idFertOrga
+           FROM SimUnitList
+           JOIN CropManagement ON CropManagement.idMangt = SimUnitList.idMangt
+           JOIN OrganicFOperations
+                ON OrganicFOperations.OFertiPolicyCode
+                   = CropManagement.OFertiPolicyCode
+           WHERE SimUnitList.idsim = ? ORDER BY OFNumber""",
+        (idsim,),
+    ).fetchone()[0]
+    master.execute(
+        "INSERT INTO OperationParameterOverrides"
+        " (idOperation, Model, TargetTable, Parameter, Value)"
+        " VALUES (?, 'dssat', 'dssat_x_residues', 'DEPRES', '15')",
+        (operation,),
+    )
+    master.commit()
+
+    from modfilegen.parameter_resolver import ParameterResolver
+    resolver = ParameterResolver(dictionary, master)
+    resolver.prefetch_operation("dssat", ("dssat_x_residues",), {operation})
+    block = writeBlockResidues(
+        "dssat_x_residues", idsim, "dssat_x_exp_id", dictionary, master,
+        resolver)
+
+    data = [line for line in block.splitlines()
+            if line.strip() and not line.startswith(("*", "@"))]
+    assert data[0].split()[8] == "15", data[0]

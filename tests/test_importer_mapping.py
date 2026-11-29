@@ -581,3 +581,110 @@ def test_a_relative_harvest_date_is_not_the_two_hundred_day_default(
     assert season["sowingdate"] == 125
     assert season["DHarvest"] == 136
     assert season["DHarvest"] != mapping.DEFAULT_HARVEST_DAYS
+
+
+# --- the residues ----------------------------------------------------------
+
+
+def test_a_concentration_crosses_as_a_fraction():
+    """Inverts the 100 * NFerti of writeBlockResidues. Rounded, because
+    2.00 / 100 is not exactly 0.02 in binary and a round-trip comparison
+    would fail on the last digit."""
+    assert mapping._percent_as_fraction(0.8) == 0.008
+    assert mapping._percent_as_fraction(2.0) == 0.02
+    assert mapping._percent_as_fraction(None) is None
+
+
+def _map(path, masterinput_copy, modelsdictionary_db):
+    experiment = xfile.read_x_file(path)
+    soils = {
+        code: solfile.find_profile(code, CORPUS / "Soil")
+        for code in {f.get("ID_SOIL") for f in experiment.fields_.values()
+                     if f.get("ID_SOIL")}
+    }
+    weather = {
+        station[:4].upper(): wthfile.read_station(station, CORPUS / "Weather")
+        for station in {f.get("WSTA") for f in experiment.fields_.values()
+                        if f.get("WSTA")}
+    }
+    master = sqlite3.connect(str(masterinput_copy))
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        oracle = DefaultOracle(ParameterResolver(dictionary, master))
+        return mapping.map_experiment(experiment, oracle, soils, weather)
+    finally:
+        master.close()
+        dictionary.close()
+
+
+@needs_corpus
+def test_an_organic_application_becomes_a_policy_and_an_operation(
+    masterinput_copy, modelsdictionary_db
+):
+    """UFGA8401.CPX applies 1000 kg/ha of RE001 on 84146, 0.8 % N, no P
+    measured, incorporated to 15 cm, sown 84164.
+
+    Before this the ten columns of *RESIDUES AND ORGANIC FERTILIZER were
+    read and never used, so none of them reached a coverage state and the
+    import was refused -- for 32 experiments of the corpus, under the
+    message "read columns it never declared".
+    """
+    change = _map(next(CORPUS.rglob("UFGA8401.CPX")),
+                  masterinput_copy, modelsdictionary_db)
+
+    policy = change.rows_of("OrganicFertilizationPolicy")[0].values
+    operation = change.rows_of("OrganicFOperations")[0].values
+
+    assert policy["NumOrganicFerti"] == 1
+    assert operation["OFertiPolicyCode"] == policy["OFertiPolicyCode"]
+    assert operation["Dferti"] == -18              # 84146 is 18 days before
+    assert operation["Qmanure"] == 1000.0
+    assert operation["NFerti"] == 0.008            # RESN 0.8 %
+    assert operation["PFerti"] is None             # RESP -99
+    assert operation["In_OnManure"] == "in"        # RDEP 15, so incorporated
+    # No carbon percentage in a DSSAT X file, so no C:N ratio to store.
+    assert operation["CNferti"] is None
+
+
+@needs_corpus
+def test_the_residue_material_and_its_placement_become_a_reference_row(
+    masterinput_copy, modelsdictionary_db
+):
+    """ListResidues says what a residue is called in each model, so a
+    material DSSAT names has to become a row in it. The key carries the
+    placement too, because MasterInput separates them -- the fixture pairs
+    RE001 on the surface with RE001 ploughed in."""
+    change = _map(next(CORPUS.rglob("UFGA8401.CPX")),
+                  masterinput_copy, modelsdictionary_db)
+
+    reference = change.rows_of("ListResidues")[0].values
+    operation = change.rows_of("OrganicFOperations")[0].values
+
+    assert reference["TypeResidues"] == "RE001_in"
+    assert operation["TypeResidues"] == reference["TypeResidues"]
+    assert reference["idresidueDssat"] == "RE001"
+    # DSSAT says nothing about the other models' codes, and a guess here
+    # would enter a table their converters read as fact.
+    assert "Celsius" not in reference and "idresidueStics" not in reference
+
+
+@needs_corpus
+def test_the_incorporation_depth_is_kept_as_an_operation_override(
+    masterinput_copy, modelsdictionary_db
+):
+    """In_OnManure models the placement and not the depth, so RDEP is
+    stored twice: as the placement, and as DEPRES, which carries the
+    number back. RINP is not stored, because 100 is its dictionary
+    default -- the delta rule."""
+    change = _map(next(CORPUS.rglob("UFGA8401.CPX")),
+                  masterinput_copy, modelsdictionary_db)
+
+    stored = {
+        override.parameter: override.value
+        for override in change.overrides
+        if override.target_table == mapping.RESIDUE_TABLE
+    }
+
+    assert stored["DEPRES"] == "15"
+    assert "RINP" not in stored
+    assert "RESK" not in stored                    # -99, the default

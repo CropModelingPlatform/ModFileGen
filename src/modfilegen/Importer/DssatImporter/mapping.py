@@ -241,6 +241,25 @@ DROPPED: Mapping[str, str] = {
 }
 
 
+#: The ModelsDictionary table holding the residue Champs, as
+#: ``dssatxconverter.RESIDUE_TABLE`` names it. RESK, RINP, RMET and
+#: DEPRES are read from it per operation.
+RESIDUE_TABLE = "dssat_x_residues"
+
+
+def _percent_as_fraction(value: Optional[float]) -> Optional[float]:
+    """A concentration DSSAT writes as a percentage, stored as a fraction.
+
+    Inverts the ``100 * NFerti`` of
+    ``dssatxconverter:writeBlockResidues``. Rounded because the file has
+    two decimals and ``2.00 / 100`` is not exactly ``0.02`` in binary,
+    which would make a round-trip comparison fail on the last digit.
+    """
+    if value is None:
+        return None
+    return round(value / 100.0, 10)
+
+
 def _text(level: Optional[ex.Level], column: str) -> Optional[Sourced]:
     """The sourced value of a column, or ``None`` when it says nothing."""
     if level is None or column not in level:
@@ -891,8 +910,115 @@ class _Mapper:
                 self._tillage_operation(single, code, tillage.number, number,
                                         order)
 
+        residues = self.x.level_for(treatment, "MR")
         codes["OFertiPolicyCode"] = "0"
+        if residues is not None:
+            code = identity.policy(self.x.code, "MR", residues.number, order)
+            codes["OFertiPolicyCode"] = code
+            # *RESIDUES is a list, like *FERTILIZERS: the level itself is
+            # the first application and level.rows holds the rest.
+            applications = (residues,) + residues.rows
+            self.add("OrganicFertilizationPolicy", {
+                "OFertiPolicyCode": code,
+                "NumOrganicFerti": len(applications),
+            }, ("OFertiPolicyCode",))
+            relative = self._dates_are_relative(treatment, "RESID")
+            for number, application in enumerate(applications, start=1):
+                self._residue_operation(
+                    application, code, residues.number, number, order,
+                    relative,
+                )
         return codes
+
+    #: ``*RESIDUES AND ORGANIC FERTILIZER``, one ruler over the whole
+    #: corpus: ``@R RDATE RCOD RAMT RESN RESP RESK RINP RDEP RMET RENAME``.
+    RESIDUE_SECTION = "*RESIDUES AND ORGANIC FERTILIZER"
+
+    def _residue_type(self, code: Optional[str],
+                      incorporated: bool) -> str:
+        """A ``ListResidues`` row for one DSSAT material and placement.
+
+        ``ListResidues`` is the reference table that says what a residue
+        type is called in each model, so a residue DSSAT names has to
+        become a row in it -- the same thing the import already does for
+        ``RunoffTypes`` and ``ListCultivars``. The key carries both the
+        material **and** whether it was incorporated, because MasterInput
+        separates them (the fixture's own rows pair ``RE001`` on the
+        surface with ``RE001`` ploughed in) and because the export reads
+        the placement back from ``In_OnManure``.
+
+        The Celsius and STICS columns stay empty: DSSAT says what its own
+        code is and nothing about theirs, and inventing an equivalence
+        would put a guess in a table other converters read as fact.
+        """
+        placement = "in" if incorporated else "on"
+        material = (code or "").strip()
+        key = f"{material or 'unspecified'}_{placement}"
+        self.add("ListResidues", {
+            "TypeResidues": key,
+            "idresidueDssat": material or None,
+            "NomResidueDssat": (
+                f"DSSAT {material}" if material else "material not stated"
+            ) + (", incorporated" if incorporated else ", left on the surface"),
+        }, ("TypeResidues",))
+        return key
+
+    def _residue_operation(self, level: ex.Level, code: str,
+                           policy_level: int, number: int,
+                           order: int = 1,
+                           relative: bool = False) -> None:
+        """One organic application: its date, material, amount and placement.
+
+        The inverse of ``dssatxconverter.writeBlockResidues``, which is
+        what fixes each conversion: ``RESN`` and ``RESP`` are percentages
+        there and fractions here (the export multiplies by 100), ``RAMT``
+        is ``Qmanure`` unchanged, and ``RDEP`` says the placement -- 0 is
+        on the surface, anything else is incorporated.
+        """
+        operation_id = identity.operation(
+            self.x.code, "MR", policy_level, number, order,
+        )
+        depth = _number(level, "RDEP")
+        incorporated = depth is None or depth != 0
+        self.add("OrganicFOperations", {
+            "idFertOrga": operation_id,
+            "OFertiPolicyCode": code,
+            "OFNumber": number,
+            "Dferti": cv.day_offset(
+                self.sowing_date, level.get("RDATE"), relative, "RESID",
+            ) if relative or self.sowing_date else None,
+            # Concentrations are percentages in the file and fractions in
+            # MasterInput: the export writes 100 * NFerti.
+            "NFerti": _percent_as_fraction(_number(level, "RESN")),
+            "PFerti": _percent_as_fraction(_number(level, "RESP")),
+            "Qmanure": _number(level, "RAMT"),
+            "In_OnManure": "in" if incorporated else "on",
+            "TypeResidues": self._residue_type(
+                level.get("RCOD"), incorporated),
+            # DSSAT gives a nitrogen percentage and no carbon one, so the
+            # C:N ratio has no source here. Left null rather than assumed:
+            # a ratio is what STICS and CELSIUS mineralise from.
+            "CNferti": None,
+        }, ("idFertOrga",))
+        self.mapped(self.RESIDUE_SECTION,
+                    "RDATE", "RCOD", "RAMT", "RESN", "RESP", "RDEP")
+        self.structural(self.RESIDUE_SECTION, "RENAME")
+        # RESK, RINP and RMET belong to the single application and the
+        # export already reads them per idFertOrga. RDEP is stored twice
+        # on purpose: as the placement, which MasterInput models, and as
+        # DEPRES, which is the depth itself and which only an override
+        # can carry back.
+        for column, champ in (
+            ("RESK", "RESK"), ("RINP", "RINP"), ("RMET", "RMET"),
+            ("RDEP", "DEPRES"),
+        ):
+            self.override(
+                OverrideLevel.OPERATION, RESIDUE_TABLE, champ,
+                _text(level, column),
+                rule=f"residue.{champ.casefold()}",
+                section=self.RESIDUE_SECTION,
+                idOperation=operation_id,
+            )
 
     def _dates_are_relative(self, treatment: ex.Treatment,
                             switch: str) -> bool:

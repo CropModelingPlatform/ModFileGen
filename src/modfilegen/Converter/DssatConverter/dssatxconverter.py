@@ -1092,18 +1092,46 @@ def writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Co
             fileContent += v_fmt_residues["RCOD"].format(residue_code)
         else:
             fileContent += format(" ", "6s")
-        fileContent += v_fmt_residues["RAMT"].format(dataTable["Qmanure"].values[i])
-        fileContent += v_fmt_residues["RESN"].format(round(100 * dataTable["NFerti"].values[i], 2))
-        fileContent += v_fmt_residues["RESP"].format(round(100 * dataTable["PFerti"].values[i], 2))
+        fileContent += v_fmt_residues["RAMT"].format(
+            measured_amount(dataTable["Qmanure"].values[i], DT, "RESIDUE"))
+
+        def percent(column, champ):
+            """A concentration back as a percentage, or DSSAT's own marker.
+
+            MasterInput stores a fraction; the file wants a percentage.
+            A concentration the experiment never measured is NULL here --
+            RESP is -99 in most of the corpus -- and multiplying that by
+            100 raised a TypeError out of the export.
+            """
+            value = dataTable[column].values[i]
+            if value is None or pd.isna(value):
+                return float(DT[DT["Champ"] == champ]["dv"].values[0])
+            return round(100 * float(value), 2)
+
+        fileContent += v_fmt_residues["RESN"].format(percent("NFerti", "RESN"))
+        fileContent += v_fmt_residues["RESP"].format(percent("PFerti", "RESP"))
         fileContent += v_fmt_residues["RESK"].format(
             float(per_operation("RESK"))
         )
         fileContent += v_fmt_residues["RINP"].format(
             float(per_operation("RINP"))
         )
-        if dataTable["In_OnManure"].values[i] == 0:
-            fileContent += v_fmt_residues["RDEP"].format(0.0)
-        else: fileContent += v_fmt_residues["RDEP"].format(dataTable["DepthResLow"].values[i])
+        # The incorporation depth of an organic application. The
+        # dictionary's own rule for DEPRES is "if In_OnManure is 'on' then
+        # 0, else DepthResLow of the tillage pass", which is where this
+        # came from -- but In_OnManure holds the strings 'in' and 'on', so
+        # the test used to be `== 0` and was never true: a surface
+        # application was given a tillage pass's depth. An operation
+        # override wins over both, because the depth belongs to the
+        # application and only an override can carry back what the
+        # imported file said.
+        placement = str(dataTable["In_OnManure"].values[i]).strip().casefold()
+        depth = 0.0 if placement == "on" else dataTable["DepthResLow"].values[i]
+        fileContent += v_fmt_residues["RDEP"].format(
+            float(operation_parameter(
+                parameter_resolver, operation, RESIDUE_TABLE, "DEPRES", depth,
+            ))
+        )
         fileContent += v_fmt_residues["RMET"].format(
             str(per_operation("RMET")).strip()
         )
