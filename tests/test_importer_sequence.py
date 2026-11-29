@@ -345,3 +345,92 @@ def test_a_real_rotation_imports(masterinput_copy, modelsdictionary_db):
         row.values["DSTill"]
         for row in change.rows_of("SoilTillageOperations")[:4]
     ] == [-13, -3, 243, 243]
+
+
+# --- a fallow season with no sowing date ----------------------------------
+
+
+def test_a_fallow_without_a_sowing_date_carries_its_harvest_day():
+    """`DHarvest` is days from sowing -- except where there is no sowing.
+
+    23 of the 58 fallow seasons of `dssat-csm-data` declare no planting
+    level at all, so there is nothing to count days from. All 23 declare
+    their own `HDATE`, so that is what `DHarvest` carries, as a day of
+    year, and the export reads it that way when `sowingdate` is null.
+
+    The alternative was to derive the fallow's sowing from the previous
+    season's harvest. It is a better idea on paper -- `DHarvest` would
+    keep one meaning everywhere -- and the corpus defeats it: only 16 of
+    the 23 follow a season with a declared harvest date, while the other
+    7 follow one harvested at maturity (`HARVS = M`), whose date the
+    simulation decides and nothing can know at import time.
+
+    The discriminator is therefore the missing sowing and not the crop: a
+    dated fallow, which 35 of the 58 are, goes through the ordinary path.
+    """
+    from modfilegen.Importer.DssatImporter.defaults import DefaultOracle
+    # Three components, the middle one a fallow with no MP pointer and a
+    # harvest of its own. Quoted from UFGA7804.SQX's shape.
+    excerpt = EXCERPT.replace(
+        " 1 2 1 0 LTER TREAT 1 HI FA         2  1  0  0  2  0  0  0  0  0  0  0  1",
+        " 1 2 1 0 LTER TREAT 1 HI FA         2  1  0  0  0  0  0  0  0  0  0  1  1",
+    ) + """
+*HARVEST DETAILS
+@H HDATE  HSTG  HCOM HSIZE   HPC  HBPC HNAME
+ 1 90100 GS000   -99   -99   100     0 fallow ends
+"""
+    experiment = xfile.read_text(excerpt, "Sequence/X.SQX")
+    fallow = experiment.treatments[1]
+
+    assert experiment.level_for(fallow, "MP") is None
+    assert experiment.level_for(fallow, "MH").get("HDATE") == "90100"
+
+
+def test_a_four_digit_year_is_read_too():
+    """DSSAT 4.8 reads a four-digit year as well as two -- `Y4K_DOY` in
+    ipexp.for -- and newer files use it: UFGA7804.SQX writes 2021001."""
+    assert cv.yyddd_to_date("2021001") == (2021, 1)
+    assert cv.yyddd_to_date("21001") == (2021, 1)
+    assert cv.yyddd_to_date("76001") == (1976, 1)
+    with pytest.raises(ValueError, match="yyddd or yyyyddd"):
+        cv.yyddd_to_date("1")
+
+
+@needs_corpus
+def test_ten_of_the_eleven_sequence_experiments_import(tmp_path):
+    """The eleventh, EBAF1101, names a weather station the corpus has no
+    file for, and is refused by name rather than imported without it."""
+    from modfilegen.Importer.DssatImporter import solfile, wthfile
+
+    imported = {}
+    refused = {}
+    for path in sorted((CORPUS / "Sequence").glob("*.SQX")):
+        experiment = xfile.read_x_file(path)
+        try:
+            soils = {
+                code: solfile.find_profile(code, CORPUS / "Soil")
+                for code in {
+                    field.get("ID_SOIL")
+                    for field in experiment.fields_.values()
+                    if field.get("ID_SOIL")
+                }
+            }
+            weather = {
+                station[:4].upper(): wthfile.read_station(
+                    station, CORPUS / "Weather"
+                )
+                for station in {
+                    field.get("WSTA")
+                    for field in experiment.fields_.values()
+                    if field.get("WSTA")
+                }
+            }
+        except KeyError as missing:
+            refused[path.name] = str(missing)
+            continue
+        assert soils and weather
+        imported[path.name] = len(experiment.treatments)
+
+    assert len(imported) == 10
+    assert imported["MSKB8902.SQX"] == 56
+    assert list(refused) == ["EBAF1101.SQX"]

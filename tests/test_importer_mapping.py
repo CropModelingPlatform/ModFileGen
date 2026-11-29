@@ -40,8 +40,14 @@ needs_corpus = pytest.mark.skipif(
 
 def test_the_ids_say_where_they_came_from():
     assert identity.management("BRPI0202MZ", 5) == "BRPI0202MZ_T5"
-    assert identity.policy("BRPI0202MZ", "MI", 1) == "BRPI0202MZ_MI1"
-    assert identity.operation("BRPI0202MZ", "MI", 1, 3) == "BRPI0202MZ_MI1_3"
+    # The season is part of a policy and an operation id: two seasons of
+    # a rotation may point at the same level, and their dates are stored
+    # relative to each one's own sowing, so the same DSSAT application
+    # becomes two different offsets. UFGA7804 is the case that showed it.
+    assert identity.policy("BRPI0202MZ", "MI", 1) == "BRPI0202MZ_MI1S1"
+    assert identity.policy("BRPI0202MZ", "MI", 1, 3) == "BRPI0202MZ_MI1S3"
+    assert identity.operation("BRPI0202MZ", "MI", 1, 3) == \
+        "BRPI0202MZ_MI1S1_3"
     assert identity.initial_conditions("BRPI0202MZ", 2) == "BRPI0202MZ_IC2"
     assert identity.simulation("BRPI", 2002, "BRPI0202MZ_T5") == \
         "BRPI_2002_BRPI0202MZ_T5_1"

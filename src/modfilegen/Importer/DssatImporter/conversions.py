@@ -46,13 +46,21 @@ def yyddd_to_date(value: str) -> Tuple[int, int]:
     """``'02072'`` to ``(2002, 72)``: the year and the day of year.
 
     Inverts ``dssatweatherconverter_v2:format_dssat_weather_date`` and the
-    ``yyddd`` the X writers produce. The century is context, not data --
-    see :data:`YEAR_PIVOT`.
+    ``yyddd`` the X writers produce.
+
+    **Both spellings are accepted.** DSSAT 4.8 reads a four-digit year as
+    well as two -- ``Y4K_DOY`` in ``ipexp.for`` -- and newer files use it:
+    ``UFGA7804.SQX`` writes ``2021001``. With two digits the century is
+    context and not data, which is what :data:`YEAR_PIVOT` decides; with
+    four there is nothing to guess.
     """
     text = str(value).strip()
-    if not text.isdigit() or not 4 <= len(text) <= 5:
-        raise ValueError(f"{value!r} is not a yyddd date")
-    return calendar_year(int(text[:-3])), int(text[-3:])
+    if not text.isdigit() or not 4 <= len(text) <= 7:
+        raise ValueError(
+            f"{value!r} is not a yyddd or yyyyddd date"
+        )
+    year, doy = int(text[:-3]), int(text[-3:])
+    return (year if len(text) > 5 else calendar_year(year)), doy
 
 
 def date_to_doy(value: str) -> int:

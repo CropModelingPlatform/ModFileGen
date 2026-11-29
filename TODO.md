@@ -423,6 +423,57 @@ and linked to an issue or pull request when one exists.
      sequence import: `SoilTillPolicy` and `SoilTillageOperations` are
      written now, with `TIMPL` and `TDEP` as operation overrides.
 
+- [x] **Ten of the eleven sequence experiments import**, including
+  `MSKB8902` with its 56 seasons. The eleventh, `EBAF1101`, names a
+  weather station the corpus has no file for and is refused by name.
+
+  Five more findings to get there.
+
+  1. **A season with no sowing date.** 23 of the 58 fallow seasons
+     declare no planting level at all, so `DHarvest` -- days from sowing
+     -- has nothing to count from. All 23 declare their own `HDATE`, so
+     that is what it carries, as a day of year, and the export reads it
+     that way **when `sowingdate` is null**. The discriminator is the
+     missing sowing and not the crop: a dated fallow, which the other 35
+     are, goes through the ordinary path.
+
+     The alternative considered was to derive the undated fallow's sowing
+     from the previous season's harvest, which would keep one meaning for
+     `DHarvest` everywhere. The corpus defeats it: only 16 of the 23
+     follow a season with a declared harvest date, and the other 7 follow
+     one harvested at maturity (`HARVS = M`), whose date the simulation
+     decides and nothing can know at import time.
+  2. **A four-digit year.** DSSAT 4.8 reads `yyyyddd` as well as `yyddd`
+     -- `Y4K_DOY` in `ipexp.for` -- and `UFGA7804.SQX` writes `2021001`.
+  3. **A policy and its operations are keyed per season.** Two seasons of
+     a rotation may point at the same irrigation level, and the dates are
+     stored relative to each one's own sowing, so the same DSSAT
+     application becomes two different offsets: `UFGA7804` collided on
+     `..._MI1_1`. The id now carries the season, `..._MI1S1_1`.
+  4. **`ListCultOption.PRCROP` was season-dependent** and the row is not:
+     two seasons sharing a cultivar level produced the same option row
+     with different values. It carries the crop itself now, as the fixture
+     does, and the season's real previous crop travels as the `PRCROP`
+     override of the initial conditions, keyed by `idIni`, which is where
+     the export reads it.
+  5. **`*SOIL ANALYSIS` is mapped**, which the coverage rule demanded on
+     the first `QUKY1101`: `SADM`, `SAOC`, `SANI`, `SAPHW` and `SAPHB`
+     become **soil** overrides at the layer the depth falls in -- a
+     measured bulk density belongs to a profile at a depth, which is what
+     `NumLayer` is for. `SAPX`, `SAKE` and `SASC` have no Champ in
+     `dssat_soil_data` and are declared dropped with that reason.
+
+  Also fixed on the way: `harvest_days` corrected by 365 days where 1992
+  is a leap year, so a season sown 92301 and harvested 93126 came out a
+  day early; and `*HARVEST DETAILS` is now overridable, so `HPC` -- the
+  share of the product taken off, which changes what the soil keeps --
+  stops being the dictionary's for every simulation.
+
+- [ ] `dssatxconverter.py` defines `writeBlockEnvironment` **twice**,
+  at lines 1202 and 1271, the second shadowing the first. Harmless today
+  and a trap: a fix applied to the first has no effect, which cost a pass
+  of confusion while routing the harvest Champs.
+
 - [ ] **A rotation does not yet run.** The import and the export both
   produce a correct nine-component `.SQX`, and DSSAT then stops with a
   floating-point exception and no `ERROR.OUT`. The lead is in

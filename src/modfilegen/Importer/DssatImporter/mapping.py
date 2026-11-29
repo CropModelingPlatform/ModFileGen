@@ -92,6 +92,25 @@ CHAMPS: Mapping[Tuple[str, str], str] = {
     ("dssat_x_fertilizer", "FDEP"): "DFERT",
     ("dssat_x_tillage", "TIMPL"): "TIMPL",
     ("dssat_x_tillage", "TDEP"): "TDEP",
+    # *HARVEST DETAILS. The date travels as CropManagement.DHarvest, so
+    # only what the file says about *how* it is harvested is stored here
+    # -- and HPC, the share of the product taken off, changes what the
+    # soil keeps.
+    # *SOIL ANALYSIS: measured values for this experiment's own soil,
+    # layer by layer. Their Champs are the soil layer table's, because
+    # that is what they override -- the architecture's point that the
+    # section "stops being a gap" once SoilParameterOverrides has
+    # NumLayer.
+    ("dssat_soil_data", "SADM"): "sbdm",
+    ("dssat_soil_data", "SAOC"): "sloc",
+    ("dssat_soil_data", "SANI"): "slni",
+    ("dssat_soil_data", "SAPHW"): "slhw",
+    ("dssat_soil_data", "SAPHB"): "slhb",
+    ("dssat_x_harvest", "HSTG"): "HTSG",
+    ("dssat_x_harvest", "HCOM"): "HCOM",
+    ("dssat_x_harvest", "HSIZE"): "HSIZ",
+    ("dssat_x_harvest", "HPC"): "HPC",
+    ("dssat_x_harvest", "HBPC"): "HBPC",
     ("dssat_weather_site", "TAV"): "tav",
     ("dssat_weather_site", "AMP"): "amp",
     ("dssat_weather_site", "REFHT"): "refht",
@@ -612,6 +631,47 @@ class _Mapper:
         }, ("RunoffType",))
         return code
 
+    def soil_analysis(self, level: ex.Level, profile, id_soil: str) -> None:
+        """``*SOIL ANALYSIS``: this experiment's own measurements, by layer.
+
+        They are **soil** overrides and not crop-season ones: a measured
+        bulk density belongs to the profile at a depth, which is what
+        ``SoilParameterOverrides.NumLayer`` is for. Matched to the soil's
+        layers by depth, because the analysis is layered separately and
+        need not line up -- the same rule as the initial conditions.
+
+        Only the five with a counterpart in ``dssat_soil_data`` are
+        stored. ``SAPX`` (extractable phosphorus), ``SAKE`` (exchangeable
+        potassium) and ``SASC`` (stable organic carbon) have no Champ
+        there, so they are declared dropped with that as the reason.
+        """
+        self.structural("*SOIL ANALYSIS", "SADAT", "SANAME", "SABL")
+        for column in ("SMHB", "SMPX", "SMKE"):
+            self.declare("*SOIL ANALYSIS", column, Coverage.DROPPED,
+                         "a determination method of the analysis, which"
+                         " dssat_soil_data does not carry")
+        for column in ("SAPX", "SAKE", "SASC"):
+            self.declare("*SOIL ANALYSIS", column, Coverage.DROPPED,
+                         "no Champ in dssat_soil_data")
+        if profile is None:
+            for column in ("SADM", "SAOC", "SANI", "SAPHW", "SAPHB"):
+                self.declare("*SOIL ANALYSIS", column,
+                             Coverage.NOT_APPLICABLE)
+            return
+        for row in (level,) + level.rows:
+            depth = _number(row, "SABL")
+            layer = _layer_number_at(profile, depth)
+            if layer is None:
+                continue
+            for column in ("SADM", "SAOC", "SANI", "SAPHW", "SAPHB"):
+                self.override(
+                    OverrideLevel.SOIL, "dssat_soil_data", column,
+                    _text(row, column),
+                    rule=f"analysis.{column.casefold()}",
+                    section="*SOIL ANALYSIS",
+                    IdSoil=id_soil, NumLayer=layer,
+                )
+
     def initial_conditions(self, level: ex.Level, profile=None) -> str:
         """``*INITIAL CONDITIONS``: the profile line and its layers.
 
@@ -734,7 +794,7 @@ class _Mapper:
                 " look for a genotype file that does not exist."
             ) from None
 
-    def cultivar(self, level: ex.Level, previous_crop=None) -> str:
+    def cultivar(self, level: ex.Level) -> str:
         """One ``ListCultivars`` row and its ``ListCultOption``.
 
         ``CodePSpecies`` is per cultivar and not per crop -- the join is
@@ -755,19 +815,32 @@ class _Mapper:
             "CodePSpecies": id_cultivar,
             "CG": crop,
             "DSCROP": self.model_family(crop),
-            "PRCROP": previous_crop or crop,
+            # The crop itself, as the fixture does, and **not** the
+            # season's previous crop: two seasons of a rotation share a
+            # cultivar level, and a season-dependent value here made the
+            # same option row differ between them. The real previous crop
+            # travels as the PRCROP override of the initial conditions,
+            # which is keyed by idIni and is where the export reads it.
+            "PRCROP": crop,
         }, ("CodePSpecies",))
         self.mapped("*CULTIVARS", "CR", "INGENO", "CNAME")
         return id_cultivar
 
-    def policies(self, treatment: ex.Treatment, management_id: str) -> Dict[str, Any]:
-        """The strategies of one treatment, and their dated operations."""
+    def policies(self, treatment: ex.Treatment, management_id: str,
+                 order: int = 1) -> Dict[str, Any]:
+        """The strategies of one season, and their dated operations.
+
+        ``order`` is the season, and it is part of every policy and
+        operation id: two seasons of a rotation may point at the same
+        level, and the dates are stored relative to each one's own
+        sowing.
+        """
         codes: Dict[str, Any] = {}
 
         irrigation = self.x.level_for(treatment, "MI")
         codes["IrrigationPolicyCode"] = "0"
         if irrigation is not None:
-            code = identity.policy(self.x.code, "MI", irrigation.number)
+            code = identity.policy(self.x.code, "MI", irrigation.number, order)
             codes["IrrigationPolicyCode"] = code
             self.add("IrrigationPolicy", {
                 "IrrigationPolicyCode": code,
@@ -780,12 +853,12 @@ class _Mapper:
                              Coverage.DROPPED,
                              "an automatic-irrigation setting;"
                              " dssat_x_irrigation_water is not overridable yet")
-            self._irrigation_operations(irrigation, code)
+            self._irrigation_operations(irrigation, code, order)
 
         fertiliser = self.x.level_for(treatment, "MF")
         codes["InoFertiPolicyCode"] = "0"
         if fertiliser is not None:
-            code = identity.policy(self.x.code, "MF", fertiliser.number)
+            code = identity.policy(self.x.code, "MF", fertiliser.number, order)
             codes["InoFertiPolicyCode"] = code
             # The first row of the level is an application like the
             # others: *FERTILIZERS is a list, so level.rows holds the
@@ -797,13 +870,13 @@ class _Mapper:
             }, ("InorgFertiPolicyCode",))
             for number, application in enumerate(applications, start=1):
                 self._fertiliser_operation(
-                    application, code, fertiliser.number, number,
+                    application, code, fertiliser.number, number, order,
                 )
 
         tillage = self.x.level_for(treatment, "MT")
         codes["SoilTillPolicyCode"] = "0"
         if tillage is not None:
-            code = identity.policy(self.x.code, "MT", tillage.number)
+            code = identity.policy(self.x.code, "MT", tillage.number, order)
             codes["SoilTillPolicyCode"] = code
             passes = (tillage,) + tillage.rows
             self.add("SoilTillPolicy", {
@@ -811,20 +884,22 @@ class _Mapper:
                 "NumTillOperations": len(passes),
             }, ("SoilTillPolicyCode",))
             for number, single in enumerate(passes, start=1):
-                self._tillage_operation(single, code, tillage.number, number)
+                self._tillage_operation(single, code, tillage.number, number,
+                                        order)
 
         codes["OFertiPolicyCode"] = "0"
         return codes
 
     def _tillage_operation(self, level: ex.Level, code: str,
-                           policy_level: int, number: int) -> None:
+                           policy_level: int, number: int,
+                           order: int = 1) -> None:
         """One tillage pass: its date, and its implement as an override."""
         offset = (
             cv.days_between(self.sowing_date, level.get("TDATE"))
             if self.sowing_date and level.get("TDATE") else None
         )
         operation_id = identity.operation(
-            self.x.code, "MT", policy_level, number,
+            self.x.code, "MT", policy_level, number, order,
         )
         self.add("SoilTillageOperations", {
             "IdTillOp": operation_id,
@@ -843,14 +918,15 @@ class _Mapper:
                 idOperation=operation_id,
             )
 
-    def _irrigation_operations(self, level: ex.Level, code: str) -> None:
+    def _irrigation_operations(self, level: ex.Level, code: str,
+                               order: int = 1) -> None:
         for number, row in enumerate(level.rows, start=1):
             offset = (
                 cv.days_between(self.sowing_date, row.get("IDATE"))
                 if self.sowing_date and row.get("IDATE") else None
             )
             operation_id = identity.operation(
-                self.x.code, "MI", level.number, number,
+                self.x.code, "MI", level.number, number, order,
             )
             self.add("IrrigationFOperations", {
                 "idIrrigation": operation_id,
@@ -868,13 +944,14 @@ class _Mapper:
             )
 
     def _fertiliser_operation(self, level: ex.Level, code: str,
-                              policy_level: int, number: int) -> None:
+                              policy_level: int, number: int,
+                              order: int = 1) -> None:
         offset = (
             cv.days_between(self.sowing_date, level.get("FDATE"))
             if self.sowing_date and level.get("FDATE") else None
         )
         operation_id = identity.operation(
-            self.x.code, "MF", policy_level, number,
+            self.x.code, "MF", policy_level, number, order,
         )
         self.add("InorganicFOperations", {
             "idFertInorg": operation_id,
@@ -915,30 +992,36 @@ class _Mapper:
         than a guess -- the export reads it as "no duration" and the
         season would run to the end of the simulation.
         """
-        if harvest is None or self.sowing_doy is None:
-            if harvest is not None:
+        if harvest is None:
+            return DEFAULT_HARVEST_DAYS
+        if self.sowing_date is None:
+            # A season with no sowing -- a fallow component of a rotation,
+            # which 23 of the 58 in the corpus are. There is nothing to
+            # count days from, so DHarvest carries the harvest's own day
+            # of year and the export reads it that way when sowingdate is
+            # null. DSSAT needs the date regardless: in sequence mode it
+            # takes the year difference from it (MgmtOps.for:130).
+            date_value = harvest.get("HDATE")
+            if date_value is None:
                 self.declare("*HARVEST DETAILS", "HDATE",
                              Coverage.NOT_APPLICABLE)
-            return DEFAULT_HARVEST_DAYS
+                return DEFAULT_HARVEST_DAYS
+            self.mapped("*HARVEST DETAILS", "HDATE")
+            return cv.date_to_doy(date_value)
         date_value = harvest.get("HDATE")
         if date_value is None:
             self.declare("*HARVEST DETAILS", "HDATE",
                          Coverage.NOT_APPLICABLE)
             return DEFAULT_HARVEST_DAYS
-        harvest_year, harvest_doy = cv.yyddd_to_date(date_value)
-        days = harvest_doy - self.sowing_doy
-        if days < 0:
-            # Sown in one year and harvested in the next: 365 is close
-            # enough for a ceiling, and the day itself is what the
-            # operations carry.
-            days += 365 * max(1, harvest_year - self.start_year)
+        days = cv.days_between(self.sowing_date, date_value)
+        if days is None:
+            return DEFAULT_HARVEST_DAYS
+        # Counted between dates, not between days of year with a 365-day
+        # correction: 1992 is a leap year, so a season sown 92301 and
+        # harvested 93126 is 191 days and not 190, and the export wrote
+        # the harvest a day early.
         self.mapped("*HARVEST DETAILS", "HDATE")
         self.structural("*HARVEST DETAILS", "HNAME")
-        for column in ("HSTG", "HCOM", "HSIZE", "HPC", "HBPC"):
-            self.declare(
-                "*HARVEST DETAILS", column, Coverage.DROPPED,
-                "CropManagement holds the harvest date only, as DHarvest",
-            )
         return days
 
     def simulation_start(self, initial, controls, sowing_year, sowing_doy):
@@ -1087,16 +1170,17 @@ class _Mapper:
         self.start_year = start_year
 
         harvest = self.x.level_for(treatment, "MH")
+        if harvest is not None:
+            self.structural("*HARVEST DETAILS", "HNAME")
         harvest_days = self.harvest_days(harvest)
-        codes = self.policies(treatment, management_id)
+        codes = self.policies(treatment, management_id, order)
         self.add("CropManagement", {
             "idMangt": management_id,
             "SeasonOrder": order,
             "PlantOrder": 1,
             "SeasonYearOffset": year_offset,
-            "Idcultivar": self.cultivar(
-                cultivar_level, initial.get("PCR") if initial else None,
-            ) if cultivar_level else None,
+            "Idcultivar": self.cultivar(cultivar_level)
+            if cultivar_level else None,
             "sdens": _number(planting, "PPOP"),
             "sowingdate": self.sowing_doy,
             "DHarvest": harvest_days,
@@ -1119,6 +1203,15 @@ class _Mapper:
             )
         for column in ("PLWT", "PAGE", "PENV", "PLPH", "SPRL"):
             self.declare("*PLANTING DETAILS", column, Coverage.NOT_APPLICABLE)
+
+        for column in ("HSTG", "HCOM", "HSIZE", "HPC", "HBPC"):
+            self.override(
+                OverrideLevel.CROP_SEASON, "dssat_x_harvest", column,
+                _text(harvest, column),
+                rule=f"harvest.{column.casefold()}",
+                section="*HARVEST DETAILS",
+                idMangt=management_id, SeasonOrder=order, PlantOrder=1,
+            )
 
         if controls is not None:
             for column, (table, champ) in CONTROL_CHAMPS.items():
@@ -1167,6 +1260,15 @@ class _Mapper:
                     self.declare("*FIELDS", column, Coverage.DROPPED,
                                  "no column in MasterInput, and no effect"
                                  " the export reads")
+
+        analysis = self.x.level_for(treatment, "SA")
+        if analysis is not None:
+            self.soil_analysis(
+                analysis,
+                self.soils_by_code.get(field.get("ID_SOIL"))
+                if field else None,
+                soil_id,
+            )
 
         id_ini = self.initial_conditions(
             initial, self.soils_by_code.get(field.get("ID_SOIL"))
@@ -1255,6 +1357,17 @@ def _mean_over_depth(rows: Sequence[Mapping[str, Any]], name: str):
         total += float(value) * thickness
         weight += thickness
     return total / weight if weight else None
+
+
+def _layer_number_at(profile, depth) -> Optional[int]:
+    """Which layer of ``profile`` holds ``depth``, numbered from 1."""
+    if profile is None or depth is None:
+        return None
+    for number, layer in enumerate(profile.layers, start=1):
+        bottom = _as_float(layer.get("SLB"))
+        if bottom is not None and bottom >= float(depth):
+            return number
+    return len(profile.layers) or None
 
 
 def _layer_at(profile, depth):

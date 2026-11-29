@@ -53,19 +53,27 @@ def initial_conditions(experiment: str, level: int) -> str:
     return _checked(f"{experiment}_IC{level}")
 
 
-def policy(experiment: str, kind: str, level: int) -> str:
-    """A strategy, named by the pointer that selects it: ``..._MI1``.
+def policy(experiment: str, kind: str, level: int, season: int = 1) -> str:
+    """A strategy, named by the pointer and the season: ``..._MI1S1``.
 
     ``kind`` is the treatment pointer -- ``MI`` irrigation, ``MF``
     fertiliser, ``MR`` residues, ``MT`` tillage -- so the id says which
     section of the file it came from.
+
+    **The season is part of it**, because two seasons of a rotation may
+    point at the same level and their dates are stored relative to their
+    own sowing: ``UFGA7804`` irrigates under level ``MI 1`` in two
+    seasons sown months apart, so the same DSSAT application becomes two
+    different offsets. Keyed on the level alone they collided, which
+    ``ChangeSetBuilder`` refused by name.
     """
-    return _checked(f"{experiment}_{kind}{level}")
+    return _checked(f"{experiment}_{kind}{level}S{season}")
 
 
-def operation(experiment: str, kind: str, level: int, number: int) -> str:
-    """One application: ``BRPI0202MZ_MI1_3``, the third of policy MI1."""
-    return _checked(f"{experiment}_{kind}{level}_{number}")
+def operation(experiment: str, kind: str, level: int, number: int,
+              season: int = 1) -> str:
+    """One application: ``BRPI0202MZ_MI1S1_3``, the third of its policy."""
+    return _checked(f"{experiment}_{kind}{level}S{season}_{number}")
 
 
 def simulation(point_id: str, start_year: int, management_id: str,

@@ -1268,7 +1268,76 @@ def writeBlockEnvironment(dssat_tableName, dssat_tableId, modelDictionary_Connec
     return fileContent
 
 
-def writeBlockHarvest(dssat_tableName, idSim, dssat_tableId, modelDictionary_Connection, master_input_connection, Dv_hari):
+def writeBlockEnvironment(dssat_tableName, dssat_tableId, modelDictionary_Connection):
+    fileContent = ""
+    dssat_queryRead  = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
+    DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
+    siteColumnsHeader = "@E ODATE EDAY  ERAD  EMAX  EMIN  ERAIN ECO2  EDEW  EWIND ENVNAME"
+    fileContent += "\n"
+    fileContent += "*ENVIRONMENT MODIFICATIONS\n"
+    fileContent += siteColumnsHeader + "\n"
+    rw = DT[DT["Champ"] == "LNENV"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["E"].format(float(Dv))
+    rw = DT[DT["Champ"] == "WMDATE"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["ODATE"].format(format(int(Dv), "05"))
+    rw = DT[DT["Champ"] == "DAYFAC"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["EDAY"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "DAYADJ"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["EDAY1"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "RADFAC"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["ERAD"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "RADADJ"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["ERAD1"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "TXFAC"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["EMAX"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "TXADJ"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["EMAX1"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "TMFAC"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["EMIN"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "TMADJ"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["EMIN1"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "PRCFAC"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["ERAIN"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "PRCADJ"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["ERAIN1"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "CO2FAC"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["ECO2"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "CO2ADJ"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["ECO21"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "DPTFAC"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["EDEW"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "DPTADJ"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["EDEW1"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "WNDFAC"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["EWIND"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "WNDADJ"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["EWIND1"].format(Dv.strip())
+    rw = DT[DT["Champ"] == "ENVNAME"]
+    Dv = rw["dv"].values[0]
+    fileContent += v_fmt_environment["ENVNAME"].format(Dv.strip()) + "\n"
+
+    return fileContent
+
+
+def writeBlockHarvest(dssat_tableName, idSim, dssat_tableId, modelDictionary_Connection, master_input_connection, Dv_hari, overrides=None):
     fileContent = ""
     dssat_queryRead  = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s' or [Table] = 'dssat_x_simulation_management'));"%(dssat_tableName)
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
@@ -1282,14 +1351,28 @@ def writeBlockHarvest(dssat_tableName, idSim, dssat_tableId, modelDictionary_Con
 
     #fetchAllQuery  = "SELECT SimUnitList.idsim, SimUnitList.EndYear,SimUnitList.EndDay FROM SimUnitList  Where Idsim ='%s';"%(idSim)
     dataTable = pd.read_sql_query(fetchAllQuery, master_input_connection)
-    rw = DT[DT["Champ"] == "LNHAR"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "LNHAR")
     fileContent += v_fmt_harvest["H"].format(float(Dv))
-    rw = DT[DT["Champ"] == "IHARI"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "IHARI")
     
-    iharv = int(dataTable["sowingdate"].values[0] + dataTable["DHarvest"].values[0])
-    if dataTable["DHarvest"].values[0] == 0: iharv+= 1
+    # DHarvest is days from sowing -- except for a season that has no
+    # sowing, where there is nothing to count from and it carries the
+    # harvest's own day of year instead. A fallow component of a rotation
+    # is that season: DSSAT writes it to carry the soil through the bare
+    # period, and 23 of the 58 fallow seasons of dssat-csm-data declare no
+    # planting level at all. The other 35 do declare one, and they go
+    # through the ordinary path -- the discriminator is the missing sowing
+    # and not the crop. DSSAT needs the harvest date either way: in
+    # sequence mode it takes the year difference from it
+    # (MgmtOps.for:130).
+    sowing = dataTable["sowingdate"].values[0]
+    duration = dataTable["DHarvest"].values[0]
+    if pd.isna(sowing):
+        iharv = int(duration)
+    else:
+        iharv = int(sowing + duration)
+        if duration == 0:
+            iharv += 1
     if Dv_hari != "D":
         fileContent += v_fmt_harvest["HDATE"].format(format_dssat_yyddd(dataTable["StartYear"].values[0], iharv))
     elif Dv_hari == "D":
@@ -1299,23 +1382,17 @@ def writeBlockHarvest(dssat_tableName, idSim, dssat_tableId, modelDictionary_Con
     '''if Dv_hari == "D":
         fileContent += v_fmt_harvest["HDATE"].format(format(int( str(dataTable["EndDay"].values[0]))))
     else: fileContent += v_fmt_harvest["HDATE"].format(str(dataTable["EndYear"].values[0])[2:4] + str(dataTable["EndDay"].values[0]).rjust(3, "0"))'''
-    rw = DT[DT["Champ"] == "HTSG"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "HTSG")
     fileContent += v_fmt_harvest["HSTG"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "HCOM"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "HCOM")
     fileContent += v_fmt_harvest["HCOM"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "HSIZ"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "HSIZ")
     fileContent += v_fmt_harvest["HSIZE"].format(Dv.strip())
-    rw = DT[DT["Champ"] == "HPC"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "HPC")
     fileContent += v_fmt_harvest["HPC"].format(int(Dv))
-    rw = DT[DT["Champ"] == "HBPC"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "HBPC")
     fileContent += v_fmt_harvest["HBPC"].format(int(Dv))
-    rw = DT[DT["Champ"] == "HNAME"]
-    Dv = rw["dv"].values[0]
+    Dv = dictionary_or_override(DT, overrides, "HNAME")
     fileContent += v_fmt_harvest["HNAME"].format(Dv.strip()) + "\n"
     return fileContent
 
@@ -1520,6 +1597,10 @@ OVERRIDABLE_TABLES = (
     "dssat_x_simulation_management",
     "dssat_x_simulation_outputs",
     "dssat_x_planting_detail",
+    # *HARVEST DETAILS. HPC, the share of the product taken off, changes
+    # what the soil keeps, and it was the dictionary's for every
+    # simulation ever generated.
+    "dssat_x_harvest",
     # AUTOMATIC MANAGEMENT. Inert unless a switch of the MANAGEMENT block
     # is 'A', and read from the ModelsDictionary alone until now -- so an
     # imported experiment's planting window and harvest limits were
@@ -2273,7 +2354,11 @@ class DssatXConverter(Converter):
         # HARVEST DETAILS
         dssat_tableName = "dssat_x_harvest"
         dssat_tableId = "dssat_x_exp_id"
-        fileContent += writeBlockHarvest(dssat_tableName, idSim, dssat_tableId, modelDictionary_Connection, master_input_connection, Dv_hari)
+        fileContent += writeBlockHarvest(
+            dssat_tableName, idSim, dssat_tableId,
+            modelDictionary_Connection, master_input_connection, Dv_hari,
+            season_overrides.get("dssat_x_harvest"),
+        )
         
         # SIMULATION CONTROLS
         fileContent += "\n"
