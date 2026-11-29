@@ -207,8 +207,11 @@ def test_every_file_of_a_station_belongs_to_the_station(tmp_path):
     corpus has between 1 and 41 files per station. All of them are
     imported, whatever the simulated window."""
     for year in ("01", "02"):
+        # Every date of the file, not just the first: a year's file holds
+        # that year, and two files giving the same day are a different
+        # case, covered just below.
         (tmp_path / f"BRPI{year}01.WTH").write_text(
-            WTH.replace("02001", f"{year}001"), encoding="utf-8"
+            WTH.replace("\n02", f"\n{year}"), encoding="utf-8"
         )
     (tmp_path / "OTHR0101.WTH").write_text(WTH, encoding="utf-8")
 
@@ -218,6 +221,36 @@ def test_every_file_of_a_station_belongs_to_the_station(tmp_path):
     assert [path.name for path in paths] == ["BRPI0101.WTH", "BRPI0201.WTH"]
     assert len(series.days) == 6
     assert len(series.source_files) == 2
+
+
+def test_a_day_measured_twice_with_the_same_values_is_read_once(tmp_path):
+    """Two files of one station may overlap; where they agree nothing is
+    lost, so the repeat is dropped rather than refused."""
+    (tmp_path / "BRPI0101.WTH").write_text(WTH, encoding="utf-8")
+    (tmp_path / "BRPI0201.WTH").write_text(WTH, encoding="utf-8")
+
+    series = wthfile.read_station("BRPI0201", tmp_path)
+
+    assert [day.date for day in series.days] == ["02001", "02002", "02003"]
+    assert len(series.source_files) == 2
+
+
+def test_a_day_measured_twice_with_different_values_is_refused_by_line(tmp_path):
+    """DSSAT 4.8 ships MSKB0701.WTH with 07253 and 07325 four times each,
+    a cross of two TMAX and two TMIN candidates. RAclimateD is keyed by
+    (idPoint, w_date), so one of the two would silently win."""
+    (tmp_path / "BRPI0201.WTH").write_text(
+        WTH + "02003  22.1  99.9  21.0   0.0\n", encoding="utf-8")
+
+    with pytest.raises(ValueError) as refusal:
+        wthfile.read_station("BRPI0201", tmp_path)
+
+    message = str(refusal.value)
+    assert "2002-003 is measured twice" in message
+    # Both lines are named, which the downstream duplicate-identity guard
+    # could not do: it sees a RAclimateD key and blames identity.py.
+    assert "BRPI0201.WTH:8" in message and "BRPI0201.WTH:9" in message
+    assert "'TMAX': 32.0" in message and "'TMAX': 99.9" in message
 
 
 def test_a_station_with_no_file_is_refused(tmp_path):
@@ -250,7 +283,7 @@ def test_every_soil_profile_of_the_corpus_reads():
     not CORPUS.is_dir(), reason="dssat-csm-data is not on this machine"
 )
 def test_every_station_of_the_corpus_reads_every_day():
-    """212 stations and 582 783 daily rows, with nothing unparseable.
+    """212 stations and 552 779 daily rows, with nothing unparseable.
 
     The count is the whole point: it is what the corpus holds, measured
     independently, so a reader that quietly skipped a file or a column
@@ -271,9 +304,20 @@ def test_every_station_of_the_corpus_reads_every_day():
         days += len(series.days)
         problems += len(series.problems)
 
-    assert refused == [], refused[:5]
+    # 10 stations hold a calendar day two of their records disagree
+    # about, so none of the three is importable and read_station says so
+    # by line. Mostly a multi-year file and a per-year file of the same
+    # station giving different values for a year they both cover
+    # (UFJA0219.WTH against UFJA0301.WTH and its successors), and in
+    # MSKB0701.WTH a cross of two TMAX and two TMIN candidates left in
+    # the distribution. Before this they were refused too, far
+    # downstream and with a message that blamed identity.py.
+    assert [entry.split(":")[0] for entry in refused] == [
+        "ALCL", "BUCH", "CIEB", "IETH", "IUAF",
+        "IUAM", "IUCA", "TUPA", "UFJA", "UFQU",
+    ]
     assert len(stations) == 212
-    assert days == 582783
+    assert days == 552779
     # 395 cells of 582 783 are malformed in the corpus itself: three
     # values jammed into one field with no separator
     # (`'   5.25-10.00-13.00'`), a sentence in the last column

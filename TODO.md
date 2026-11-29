@@ -516,14 +516,57 @@ and linked to an issue or pull request when one exists.
   and a trap: a fix applied to the first has no effect, which cost a pass
   of confusion while routing the harvest Champs.
 
-- [ ] **A rotation does not yet run.** The import and the export both
-  produce a correct nine-component `.SQX`, and DSSAT then stops with a
-  floating-point exception and no `ERROR.OUT`. The lead is in
-  `MgmtOps.for:130`: for a fallow component in sequence mode with
-  `IHARI /= 'D'`, DSSAT computes the year difference **from `HDATE` of
-  `*HARVEST DETAILS`**, by calling `IPAHAR`. So a fallow season needs its
-  harvest date for DSSAT to advance the year, and the import maps
-  `HDATE` only into `DHarvest`. That is the next thing to chase.
+- [x] **A rotation runs.** DSSAT stopped with a floating-point exception
+  and an empty `ERROR.OUT`; run by hand it gave a traceback at
+  `LMATCH.for:65` via `IPSOIL_Inp.for:585`. The generated `XX.SOL` had
+  `SLCF` written as the characters `nan` on every layer, because
+  `MSKB890001` gives no coarse-fragment content and
+  `dssatsoilconverter._number()` turned a SQLite NULL into `float("nan")`
+  "as when soils were read with pandas". `LMATCH` tests for `-99`
+  explicitly (`ABS(VI(K) + 99.) < 0.001`) and has no notion of a NaN, so
+  it carried one into the layer interpolation and divided by it.
+  `_number()` now writes `NOT_MEASURED = -99.0`, the marker every reader
+  of a `.SOL` understands. This is the third instance of the same defect
+  -- a NULL reaching a fixed-width numeric field as `nan` -- after the
+  weather writer and `writeBlockFertilizer`. `MSKB8901` now produces its
+  nine crop-seasons (five crops, four fallows at zero), and the fixture's
+  own successive run is unchanged at 0.019, 0.269, 0.018, 0.043.
+
+- [x] **The profile `*` line declared a depth of zero.** The writer
+  emitted `*XXMSKB0101` and nothing else, while `IPSOIL_Inp.for:626`
+  reads that line with `1X,A10,2X,A11,1X,A5,1X,F5.0,1X,A50`: the four
+  fields after the pedon code were blank, so `SLDP` read as 0 and
+  `SLDESC` as empty. DSSAT echoes `SLDP` in its output and `SOILDYN`
+  reads it back, and a generated file could not be read again by our own
+  importer. `profile_header()` now writes the texture class from
+  `Soil.SoilTextureType`, the depth from `Soil.SoilTotalDepth` and the
+  source soil's `IdSoil` as `SLDESC`; `SLSOUR` is `-99`, since
+  MasterInput keeps no data source. The fields land in exactly the spans
+  `solfile.PROFILE_COLUMNS` reads, which a test pins.
+
+- [x] **A day measured twice is refused by line.** Importing `MSKB8901`
+  from a Windows DSSAT 4.8 tree stopped with `RAclimateD ('MSKB',
+  '2007-09-10') is produced twice ... identity.py must give distinct ids`
+  -- a message that blamed our own code for a defect in the
+  distribution's data: `MSKB0701.WTH` writes `07253` four times, a cross
+  of two TMAX and two TMIN candidates, and `07325` likewise, with
+  `MSKB0901.WTH` and `MSKB1501.WTH` doing the same. `read_station` now
+  decides it, where both lines are known: a repeat the two records
+  **agree** about is dropped (nothing is lost, and left in it would hit
+  the same `(idPoint, w_date)` guard), and a repeat they **disagree**
+  about is refused with both `file:line` and both sets of values.
+
+  Keeping the first value silently was the first thing tried and was
+  wrong: the corpus has 9 488 repeated days, **8 622 of them with
+  different values**, mostly a multi-year file and a per-year file of one
+  station disagreeing about a year they both cover (`UFJA0219.WTH`
+  against `UFJA0301.WTH` and its successors). Choosing between them is a
+  judgement about the data, and DSSAT gives no rule to copy -- it reads
+  one file per simulation, never a station's files concatenated, and
+  within a file `IPWTH_alt.for:1120` rejects only a date that goes
+  *backwards*. 10 of the 212 corpus stations are refused for this, all of
+  which failed to import before as well; the corpus now reads 552 779
+  days rather than 582 783, the difference being the repeats.
 
 - [ ] `MODEL_FAMILY` is a static table and DSSAT resolves the same thing
   through `DSSATPRO` at run time (`IPSIM.for:703`, `MODEL_NAME`), so a

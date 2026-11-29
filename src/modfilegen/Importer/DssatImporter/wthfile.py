@@ -28,6 +28,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
 
+from modfilegen.Importer.DssatImporter import conversions as cv
 from modfilegen.Importer.DssatImporter import experiment as ex
 from modfilegen.Importer.DssatImporter import fixed_format as ff
 
@@ -163,6 +164,59 @@ def station_files(station: str, directory) -> Tuple[Path, ...]:
     )
 
 
+def _days_not_already_measured(days, path, seen):
+    """``days`` without a repeat that agrees, refusing one that does not.
+
+    ``RAclimateD`` is keyed by ``(idPoint, w_date)``, so two records of one
+    day cannot both be stored. Without this the collision surfaced far
+    downstream, as ``ChangeSetBuilder`` refusing a duplicate identity and
+    blaming ``identity.py`` -- a message that says nothing about the file
+    that actually holds the two rows. Raising here names both lines.
+
+    A repeat the two records *agree* about loses nothing, so it is
+    dropped and the import goes on -- the rule the override guard already
+    follows (``changeset.py:320``). Dropping it is what makes it harmless:
+    left in, it would reach the same ``(idPoint, w_date)`` guard and be
+    refused for a disagreement it does not have. The refusal is for a real
+    disagreement, where one value would silently win.
+
+    DSSAT is no help in choosing between them. It reads one file per
+    simulation, not a station's files concatenated, and within a file
+    ``IPWTH_alt.for:1120`` rejects only a date that goes *backwards*, so a
+    repeated day passes and the first record is the one found. Deciding
+    which of two files is authoritative is a judgement about the data, and
+    the corpus shows why it cannot be made here: 8 622 days of it are
+    repeated with different values, most of them a multi-year file and a
+    per-year file of the same station disagreeing.
+    """
+    kept = []
+    for day in days:
+        try:
+            key = cv.yyddd_to_date(day.date)
+        except ValueError:
+            # An unreadable date is recorded as a cell problem where it
+            # was read; keep the row and let the mapping refuse it.
+            kept.append(day)
+            continue
+        first = seen.get(key)
+        if first is None:
+            seen[key] = (path, day)
+            kept.append(day)
+            continue
+        first_path, first_day = first
+        if day.values == first_day.values:
+            continue
+        year, doy = key
+        raise ValueError(
+            f"{year}-{doy:03d} is measured twice and the two records"
+            f" disagree: {first_path}:{first_day.line} gives"
+            f" {first_day.values} and {path}:{day.line} gives {day.values}."
+            " One of the two would silently win, so neither is imported;"
+            " correct the station's files and import again"
+        )
+    return kept
+
+
 def read_station(station: str, directory) -> ex.WeatherSeries:
     """Every day of ``station``, from every file that holds one.
 
@@ -181,6 +235,8 @@ def read_station(station: str, directory) -> ex.WeatherSeries:
     header_line = 1
     days: List[ex.WeatherDay] = []
     problems: List[str] = []
+    # Every calendar day the station has given so far, and where from.
+    seen: Dict[Tuple[int, int], Tuple[str, ex.WeatherDay]] = {}
     for path in paths:
         series = read_series(
             path.read_text(encoding="utf-8", errors="replace"),
@@ -192,7 +248,8 @@ def read_station(station: str, directory) -> ex.WeatherSeries:
         if header is None and series.header.fields:
             header = series.header
             header_line = series.header.number
-        days.extend(series.days)
+        days.extend(
+            _days_not_already_measured(series.days, str(path), seen))
         problems.extend(series.problems)
     if header is None:
         raise ValueError(

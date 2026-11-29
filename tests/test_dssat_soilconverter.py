@@ -411,3 +411,36 @@ def test_dssat_crop_model_uses_current_crop_not_previous_crop(masterinput_copy, 
     assert sorted(path.name for path in usm.iterdir()) == [
         "MZCER048.CUL", "MZCER048.ECO", "MZCER048.SPE",
     ]
+
+
+def test_profile_header_carries_texture_depth_and_source_soil(
+    masterinput_copy, modelsdictionary_db, tmp_path
+):
+    """The ``*`` line used to be the code alone, so SLDP read as zero."""
+    content = _soil_file(masterinput_copy, modelsdictionary_db, tmp_path)
+    header = content.splitlines()[1]
+
+    assert header.startswith("*XXFERT0101")
+    # The positions IPSOIL_Inp.for:626 reads with 1X,A10,2X,A11,1X,A5,1X,F5.0.
+    assert header[11:24].strip() == "-99"
+    assert header[24:30].strip() == "sandy"
+    assert header[30:36].strip() == "175"
+    assert header[36:].strip() == SOIL
+
+
+def test_a_soil_without_coarse_fragments_writes_the_missing_marker(
+    masterinput_copy, modelsdictionary_db, tmp_path
+):
+    """``nan`` in SLCF reached LMATCH.for:65 and raised SIGFPE (exit 136)."""
+    with sqlite3.connect(masterinput_copy) as connection:
+        connection.execute("UPDATE Soil SET cf = NULL")
+        connection.execute("UPDATE SoilLayers SET cf = NULL")
+
+    content = _soil_file(masterinput_copy, modelsdictionary_db, tmp_path)
+
+    assert "nan" not in content
+    assert [row["SLCF"] for row in _layers(content)] == ["-99.0", "-99.0"]
+    # No measured coarse fragments means no fine-earth correction, so the
+    # water contents are the shared values as measured (0.302 against the
+    # 0.300 and 0.294 the same soil gives with its cf of 7 %).
+    assert [row["SDUL"] for row in _layers(content)] == ["0.302", "0.302"]
