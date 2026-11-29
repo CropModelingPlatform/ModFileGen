@@ -620,3 +620,40 @@ def test_the_text_reader_and_the_placement_agree(tmp_path):
 
     assert through_text.cultivars == direct.cultivars
     assert (tmp_path / "a.xml").read_bytes() == (tmp_path / "b.xml").read_bytes()
+
+
+def test_the_grown_cultivar_comes_from_the_tec_file(tmp_path):
+    """A plant file holds every variety of its species and the tec file
+    picks one by position: `variete 1` is the first codevar, not a name.
+
+    So the plant file alone does not say which variety is grown, and code
+    that required it to hold exactly one refused every plant file
+    `agriscale run --model stics` writes -- its maize one carries 16.
+    """
+    from modfilegen.utils.stics_txt_to_xml import grown_cultivar
+
+    plant = SticsCultivarFile.read(_write(
+        tmp_path / "ficplt1.txt",
+        "codeplante\nmai\ncodevar\nDK250\nstlevamf\n225\n"
+        "codevar\nPactol\nstlevamf\n250\n",
+    ))
+    tec = tmp_path / "fictec1.txt"
+
+    _write(tec, "densitesem\n7.00\nvariete\n2\nnbinterventions\n1\nnbinterventions\n2\n")
+    assert grown_cultivar(plant, tec) == "Pactol"
+    _write(tec, "variete\n1\n")
+    assert grown_cultivar(plant, tec) == "DK250"
+
+
+def test_a_variete_outside_the_plant_file_is_refused(tmp_path):
+    from modfilegen.utils.stics_txt_to_xml import grown_cultivar
+
+    plant = SticsCultivarFile.read(_write(
+        tmp_path / "ficplt1.txt", "codeplante\nmai\ncodevar\nDK250\nstlevamf\n225\n"))
+
+    with pytest.raises(ValueError, match="outside the 1 cultivar"):
+        grown_cultivar(plant, _write(tmp_path / "t.txt", "variete\n3\n"))
+    with pytest.raises(ValueError, match="is not a position"):
+        grown_cultivar(plant, _write(tmp_path / "u.txt", "variete\nDK250\n"))
+    with pytest.raises(ValueError, match="expected one variete"):
+        grown_cultivar(plant, _write(tmp_path / "v.txt", "densitesem\n7\n"))

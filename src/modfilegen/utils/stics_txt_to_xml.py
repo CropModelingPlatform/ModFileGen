@@ -1411,6 +1411,74 @@ def generate_stics_summary_workbook(
     return destination
 
 
+def grown_cultivar(plant: SticsCultivarFile, tec_txt: PathLike) -> str:
+    """The cultivar an USM actually grows, named from its technical file.
+
+    A STICS plant file carries every variety of its species -- the maize
+    one the converter writes has 16 -- and the tec file picks one by
+    **position**: ``variete 1`` is the first ``codevar`` of the plant
+    file, not a name. So the plant file alone does not say which variety
+    is grown, and code that required it to hold exactly one refused every
+    plant file ``agriscale run --model stics`` produces.
+
+    Read from the tec file because that is what STICS itself reads.
+    """
+    path = Path(tec_txt)
+    if not path.is_file():
+        raise ValueError(f"{path}: no technical file to read variete from")
+    chosen = [
+        value for name, value in _read_named_value_occurrences(path)
+        if name == "variete"
+    ]
+    if len(chosen) != 1:
+        raise ValueError(f"{path}: expected one variete, found {len(chosen)}")
+    try:
+        position = int(chosen[0])
+    except ValueError:
+        raise ValueError(
+            f"{path}: variete {chosen[0]!r} is not a position"
+        ) from None
+    names = plant.cultivar_names
+    if not 1 <= position <= len(names):
+        raise ValueError(
+            f"{path}: variete {position} is outside the {len(names)}"
+            f" cultivar(s) of the plant file"
+        )
+    return names[position - 1]
+
+
+def usm_workspace_directories(source_directory: PathLike) -> Tuple[Path, ...]:
+    """The USM directories of a text workspace, whichever shape it has.
+
+    A workspace comes two ways and both are converted:
+
+    * **a directory of USM subdirectories**, one per simulation unit,
+      which is what ``agriscale run --model stics`` writes under
+      ``<out>/temp``;
+    * **a single USM**, one directory holding the STICS text files
+      themselves -- ``new_travail.usm``, ``climat.txt``, ``ficplt1.txt``
+      and the rest -- which is the shape a JavaSTICS workspace has.
+
+    The marker is ``new_travail.usm``: in the root it names the root as
+    the one USM, in the children it names the children.
+    """
+    root = Path(source_directory)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+    if (root / "new_travail.usm").is_file():
+        return (root,)
+    found = tuple(sorted(
+        path for path in root.iterdir()
+        if path.is_dir() and (path / "new_travail.usm").is_file()
+    ))
+    if not found:
+        raise ValueError(
+            f"{root}: neither a USM directory nor a directory of them --"
+            " no new_travail.usm here or in any subdirectory"
+        )
+    return found
+
+
 def convert_usm_directory_to_xml(
     source_directory: PathLike,
     usms_template_xml: PathLike,
@@ -1437,14 +1505,7 @@ def convert_usm_directory_to_xml(
 
     source_root = Path(source_directory)
     destination = Path(destination_directory)
-    if not source_root.is_dir():
-        raise NotADirectoryError(source_root)
-    usm_directories = sorted(
-        path for path in source_root.iterdir()
-        if path.is_dir() and (path / "new_travail.usm").is_file()
-    )
-    if not usm_directories:
-        raise ValueError(f"{source_root}: no directory containing new_travail.usm")
+    usm_directories = usm_workspace_directories(source_root)
 
     tree = _parse_template(Path(usms_template_xml))
     root = tree.getroot()
@@ -1516,12 +1577,12 @@ def convert_usm_directory_to_xml(
                     raise ValueError(f"{usm_directory}: missing {field}{suffix}")
             source_plant = usm_directory / values[f"fplt{suffix}"]
             plant_data = SticsCultivarFile.read(source_plant)
-            if len(plant_data.cultivar_names) != 1:
-                raise ValueError(
-                    f"{source_plant}: expected exactly one codevar for shared plant XML, "
-                    f"found {len(plant_data.cultivar_names)}"
-                )
-            cultivar = plant_data.cultivar_names[0]
+            # The variety grown, not the only one the file holds: the plant
+            # XML is named after it and shared between the USMs that grow
+            # it. See grown_cultivar.
+            cultivar = grown_cultivar(
+                plant_data, usm_directory / values[f"ftec{suffix}"]
+            )
             if not cultivar.strip() or Path(cultivar).name != cultivar or any(
                 separator in cultivar for separator in ("/", "\\")
             ):

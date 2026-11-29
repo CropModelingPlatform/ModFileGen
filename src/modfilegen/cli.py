@@ -25,6 +25,7 @@ from modfilegen import (
     roundtrip_command,
     run_command,
     selftest,
+    stics_xml_command,
 )
 from modfilegen.version import __version__
 
@@ -136,6 +137,10 @@ def build_parser():
         )
     )
 
+    stics_xml_command.add_arguments(commands.add_parser(
+        "stics-txt-to-xml", help="convert text USMs to an XML workspace using JavaSTICS v11",
+    ))
+
     demo = commands.add_parser(
         "fixture", help="build the packaged demo databases"
     )
@@ -170,6 +175,9 @@ def main(argv=None):
 
     if arguments.command == "convert-stics-cultivars":
         return convert_stics_cultivars_command.perform(arguments, sys.stdout)
+
+    if arguments.command == "stics-txt-to-xml":
+        return stics_xml_command.perform(arguments, sys.stdout)
 
     if arguments.command == "fixture":
         fixtures.write_demo(arguments.out, sys.stdout)
