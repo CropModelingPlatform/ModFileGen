@@ -783,10 +783,25 @@ and linked to an issue or pull request when one exists.
   `test_both_models_read_the_same_calendar`. Buying one experiment by
   breaking the cross-model calendar was the wrong trade.
 
-- [ ] No rotation in the corpus now exercises the residue writer inside
-  the successive converter's per-season merge: the only two that apply
-  residues are `CHWC0012` and `CHWC0014`, both refused above. The path
-  is therefore covered by unit tests and by no end-to-end run.
+- [ ] **No corpus experiment exercises the residue writer in a
+  rotation**, and the reason is not the rule above. Of the 113 X files
+  with a `*RESIDUES` section, only **45 have a treatment that points at
+  it** -- the other 68 declare the section and no treatment uses it,
+  `CHWC0012` among them, whose single application is literally named
+  "Not applied". And **all 45 are single-season files**: not one is a
+  rotation. So the per-season merge of `*RESIDUES` in
+  `dssatsuccessiveconverter` is covered by unit tests and by no
+  end-to-end run, and nothing in `dssat-csm-data` can change that. A
+  rotation applying residues would have to be built by hand -- worth
+  adding to the fixture, which is the only place it can live.
+
+  Of those 45, **38 map** and 7 are declined, none of them for anything
+  to do with residues: 3 modify the environment (`UFGA7604.PNX`,
+  `AUCB7001.PTX`, `UFGA7902.SBX`), 3 begin before their initial
+  conditions (`UFGA8702.PNX`, `BBPK1301.RYX`, `BYER1301.RYX`), and
+  `SVTT1001.RYX` grows rye, for which DSSAT 4.8 ships no genotype files
+  at all -- 56 `.CUL` files and none for `RY` -- and which declares no
+  `SMODEL`. That refusal is right: the engine could not run it either.
 
   (A previous entry here claimed that joining `CropManagement` to
   `SimUnitList` on `idMangt` alone multiplies a rotation's operations by
