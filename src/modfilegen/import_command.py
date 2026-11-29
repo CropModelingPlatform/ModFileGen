@@ -19,7 +19,13 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from modfilegen.Importer import repository
-from modfilegen.Importer.DssatImporter import mapping, solfile, wthfile, xfile
+from modfilegen.Importer.DssatImporter import (
+    applicability,
+    mapping,
+    solfile,
+    wthfile,
+    xfile,
+)
 from modfilegen.Importer.DssatImporter.defaults import DefaultOracle
 from modfilegen.Importer.provenance import Coverage
 from modfilegen.parameter_resolver import ParameterResolver
@@ -88,6 +94,10 @@ def import_experiment(
     of their directory, because both are shared between experiments.
     """
     experiment = xfile.read_x_file(x_file)
+    # Stage 2, before anything is read from the soil or the weather and
+    # long before anything is written: what MasterInput cannot hold is
+    # refused by name, not discovered halfway through the mapping.
+    applicability.check(experiment)
 
     soils: Dict[str, object] = {}
     weather: Dict[str, object] = {}
@@ -178,6 +188,11 @@ def perform(arguments, stream) -> int:
         )
     except repository.Conflict as conflict:
         print(f"nothing was written: {conflict}", file=stream)
+        return 1
+    except applicability.NotImportable as refusal:
+        # An outcome, not a failure: the experiment is outside what the
+        # database can hold, and the message says which construction.
+        print(f"declined: {refusal}", file=stream)
         return 1
     except (KeyError, ValueError) as refusal:
         print(f"{x_file.name} was not imported: {refusal}", file=stream)

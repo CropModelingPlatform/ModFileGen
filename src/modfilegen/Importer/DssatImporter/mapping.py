@@ -90,6 +90,8 @@ CHAMPS: Mapping[Tuple[str, str], str] = {
     ("dssat_x_fertilizer", "FMCD"): "IFTYPE",
     ("dssat_x_fertilizer", "FACD"): "FERCOD",
     ("dssat_x_fertilizer", "FDEP"): "DFERT",
+    ("dssat_x_tillage", "TIMPL"): "TIMPL",
+    ("dssat_x_tillage", "TDEP"): "TDEP",
     ("dssat_weather_site", "TAV"): "tav",
     ("dssat_weather_site", "AMP"): "amp",
     ("dssat_weather_site", "REFHT"): "refht",
@@ -184,19 +186,32 @@ CONTROL_CHAMPS: Mapping[str, Tuple[str, str]] = {
 #: genotype files: it builds ``CG + DSCROP + version``, and ``MZ`` + ``CER``
 #: + ``048`` is ``MZCER048.CUL``.
 #:
-#: The X file sometimes says it outright, in ``SMODEL``, and this table is
-#: for when it does not -- ``BRPI0202`` leaves ``SMODEL`` empty. A crop that
-#: is in neither is refused by name rather than guessed, because the wrong
-#: family is the wrong plant model and the run would be meaningless rather
-#: than merely wrong.
+#: **Derived from the file names in DSSAT 4.8.5's own ``Data/Genotype``**,
+#: which is where the mapping really lives: ``LTGRO048.CUL`` says lentil
+#: is a CROPGRO crop. Several crops have more than one model -- maize has
+#: ``CER`` and ``IXM``, wheat has ``CER``, ``APS`` and ``CRP`` -- and the
+#: one here is the one DSSAT's own configuration file defaults to, which
+#: for every such crop is the first of the alphabet. An experiment that
+#: wants another says so in ``SMODEL``, and that wins.
+#:
+#: A static table is a simplification: DSSAT resolves this through
+#: ``DSSATPRO`` at run time (``IPSIM.for:703``, ``MODEL_NAME``), so a crop
+#: added to DSSAT needs a line here. Reading the genotype directory
+#: instead would not drift, and is in the TODO.
 MODEL_FAMILY: Mapping[str, str] = {
-    "MZ": "CER", "WH": "CER", "ML": "CER", "SG": "CER", "RI": "CER",
-    "BA": "CER", "SW": "CER",
-    "SB": "GRO", "PN": "GRO", "BN": "GRO", "CH": "GRO", "CP": "GRO",
-    "PP": "GRO", "FB": "GRO", "TM": "GRO", "VB": "GRO", "PR": "GRO",
-    "BR": "GRO", "CB": "GRO", "CO": "GRO", "SU": "GRO", "CN": "GRO",
-    "CS": "CAS", "PT": "SUB", "SC": "CAN", "AL": "FRM", "BH": "FRM",
-    "BM": "FRM",
+    "AL": "FRM", "AM": "GRO", "BA": "CER", "BC": "GRO", "BG": "GRO",
+    "BH": "FRM", "BM": "FRM", "BN": "GRO", "BR": "FRM", "BS": "CER",
+    "CB": "GRO", "CH": "GRO", "CI": "GRO", "CN": "GRO", "CO": "GRO",
+    "CP": "GRO", "CS": "CAS", "FB": "GRO", "GB": "GRO", "GG": "FRM",
+    "GY": "GRO", "LT": "GRO", "ML": "CER", "MZ": "CER", "PI": "ALO",
+    "PN": "GRO", "PP": "GRO", "PR": "GRO", "PT": "SUB", "QU": "GRO",
+    "RI": "CER", "SB": "GRO", "SC": "CAN", "SF": "GRO", "SG": "CER",
+    "SR": "GRO", "SU": "GRO", "SW": "CER", "TF": "CER", "TM": "GRO",
+    "TN": "ARO", "TR": "ARO", "VB": "GRO", "WH": "CER",
+    # Fallow, which DSSAT forces to CROPGRO (IPSIM.for:710). Listed so
+    # that the family is known; a fallow season is refused for another
+    # reason -- CropManagement cannot say that nothing grows.
+    "FA": "CRGRO",
 }
 
 #: Columns read on purpose and not stored, with the reason the coverage
@@ -785,17 +800,55 @@ class _Mapper:
                     application, code, fertiliser.number, number,
                 )
 
-        codes["OFertiPolicyCode"] = "0"
+        tillage = self.x.level_for(treatment, "MT")
         codes["SoilTillPolicyCode"] = "0"
+        if tillage is not None:
+            code = identity.policy(self.x.code, "MT", tillage.number)
+            codes["SoilTillPolicyCode"] = code
+            passes = (tillage,) + tillage.rows
+            self.add("SoilTillPolicy", {
+                "SoilTillPolicyCode": code,
+                "NumTillOperations": len(passes),
+            }, ("SoilTillPolicyCode",))
+            for number, single in enumerate(passes, start=1):
+                self._tillage_operation(single, code, tillage.number, number)
+
+        codes["OFertiPolicyCode"] = "0"
         return codes
 
+    def _tillage_operation(self, level: ex.Level, code: str,
+                           policy_level: int, number: int) -> None:
+        """One tillage pass: its date, and its implement as an override."""
+        offset = (
+            cv.days_between(self.sowing_date, level.get("TDATE"))
+            if self.sowing_date and level.get("TDATE") else None
+        )
+        operation_id = identity.operation(
+            self.x.code, "MT", policy_level, number,
+        )
+        self.add("SoilTillageOperations", {
+            "IdTillOp": operation_id,
+            "SoilTillPolicyCode": code,
+            "STNumber": number,
+            "DSTill": offset,
+        }, ("IdTillOp",))
+        self.mapped("*TILLAGE AND ROTATIONS", "TDATE")
+        self.structural("*TILLAGE AND ROTATIONS", "TNAME")
+        for column in ("TIMPL", "TDEP"):
+            self.override(
+                OverrideLevel.OPERATION, "dssat_x_tillage", column,
+                _text(level, column),
+                rule=f"tillage.{column.casefold()}",
+                section="*TILLAGE AND ROTATIONS",
+                idOperation=operation_id,
+            )
+
     def _irrigation_operations(self, level: ex.Level, code: str) -> None:
-        sowing = self.sowing_doy
         for number, row in enumerate(level.rows, start=1):
-            date_value = row.get("IDATE")
-            offset = None
-            if date_value is not None and sowing is not None:
-                offset = cv.date_to_doy(date_value) - sowing
+            offset = (
+                cv.days_between(self.sowing_date, row.get("IDATE"))
+                if self.sowing_date and row.get("IDATE") else None
+            )
             operation_id = identity.operation(
                 self.x.code, "MI", level.number, number,
             )
@@ -816,11 +869,10 @@ class _Mapper:
 
     def _fertiliser_operation(self, level: ex.Level, code: str,
                               policy_level: int, number: int) -> None:
-        sowing = self.sowing_doy
-        date_value = level.get("FDATE")
-        offset = None
-        if date_value is not None and sowing is not None:
-            offset = cv.date_to_doy(date_value) - sowing
+        offset = (
+            cv.days_between(self.sowing_date, level.get("FDATE"))
+            if self.sowing_date and level.get("FDATE") else None
+        )
         operation_id = identity.operation(
             self.x.code, "MF", policy_level, number,
         )
@@ -930,20 +982,84 @@ class _Mapper:
         )
         return end.year, end.timetuple().tm_yday
 
-    def treatment(self, treatment: ex.Treatment) -> None:
-        """One treatment: a management, its policies and one simulation."""
-        management_id = identity.management(
-            self.x.code, treatment.get("N", treatment.number),
-        )
+    def rotation(self, number: int, components) -> None:
+        """One treatment: one management, a season per component.
+
+        An ordinary X file gives one component, so this is one management
+        of one season -- eight of them for ``BRPI0202``. A sequence gives
+        the rotation, and then it is **one** ``idMangt`` with a
+        ``CropManagement`` row per ``SeasonOrder`` and **one**
+        ``SimUnitList``, which is the shape the successive converter reads
+        and what the fixture's ``ROT_MAIZE_PEANUT_3Y`` looks like.
+
+        The simulation window spans the rotation: it starts at the first
+        season's initial conditions and ends at the last season's harvest.
+        """
+        management_id = identity.management(self.x.code, number)
+        # The sowing years of the whole rotation, read before any of it is
+        # written: SeasonYearOffset is counted from the first season, and
+        # the export reconstructs each sowing as
+        # StartYear + SeasonYearOffset.
+        years = [self.sowing_year_of(component) for component in components]
+        base = next((year for year in years if year is not None), None)
+        seasons = []
+        for order, component in enumerate(components, start=1):
+            year = years[order - 1]
+            offset = 0 if year is None or base is None else year - base
+            seasons.append(
+                self.season(management_id, component, order, offset)
+            )
+
+        first, last = seasons[0], seasons[-1]
+        if first["point_id"] and first["start_year"]:
+            self.add("SimUnitList", {
+                "idsim": identity.simulation(
+                    first["point_id"], first["start_year"], management_id,
+                ),
+                "StartYear": first["start"][0],
+                "StartDay": first["start"][1],
+                "EndYear": last["end"][0],
+                "EndDay": last["end"][1],
+                "idPoint": first["point_id"],
+                "idMangt": management_id,
+                "idsoil": first["soil_id"],
+                "idIni": first["id_ini"],
+                "idOption": 1,
+                "idExperiment": self.x.code,
+            }, ("idsim",))
+
+    def sowing_year_of(self, treatment: ex.Treatment) -> Optional[int]:
+        """The calendar year a component sows in, from its ``PDATE``."""
+        planting = self.x.level_for(treatment, "MP")
+        sowing = planting.get("PDATE") if planting else None
+        if sowing is None:
+            return None
+        try:
+            return cv.yyddd_to_date(sowing)[0]
+        except ValueError:
+            return None
+
+    def season(self, management_id: str, treatment: ex.Treatment,
+               order: int, year_offset: int = 0) -> Dict[str, Any]:
+        """One season of one management, and what the rotation needs back.
+
+        ``order`` is the ``SeasonOrder``, counted from 1 over the
+        components in rotation order rather than taken from ``R``: a
+        sequence numbers them contiguously, but nothing says it must.
+        """
         planting = self.x.level_for(treatment, "MP")
         field = self.x.level_for(treatment, "FL")
         cultivar_level = self.x.level_for(treatment, "CU")
         initial = self.x.level_for(treatment, "IC")
         controls = self.x.level_for(treatment, "SM")
 
-        sowing_date = planting.get("PDATE") if planting else None
+        # The sowing date in the file's own spelling, because the dated
+        # operations are counted from it as a date and not as a day of
+        # year: a rotation tills in April of the following year.
+        self.sowing_date = planting.get("PDATE") if planting else None
         start_year, self.sowing_doy = (
-            cv.yyddd_to_date(sowing_date) if sowing_date else (None, None)
+            cv.yyddd_to_date(self.sowing_date)
+            if self.sowing_date else (None, None)
         )
         self.start_year = start_year
 
@@ -952,8 +1068,9 @@ class _Mapper:
         codes = self.policies(treatment, management_id)
         self.add("CropManagement", {
             "idMangt": management_id,
-            "SeasonOrder": 1,
+            "SeasonOrder": order,
             "PlantOrder": 1,
+            "SeasonYearOffset": year_offset,
             "Idcultivar": self.cultivar(
                 cultivar_level, initial.get("PCR") if initial else None,
             ) if cultivar_level else None,
@@ -974,7 +1091,8 @@ class _Mapper:
                 _text(planting, column),
                 rule=f"planting.{column.casefold()}",
                 section="*PLANTING DETAILS",
-                idMangt=management_id, SeasonOrder=1, PlantOrder=1,
+                idMangt=management_id, SeasonOrder=order,
+                PlantOrder=1,
             )
         for column in ("PLWT", "PAGE", "PENV", "PLPH", "SPRL"):
             self.declare("*PLANTING DETAILS", column, Coverage.NOT_APPLICABLE)
@@ -985,7 +1103,8 @@ class _Mapper:
                     OverrideLevel.CROP_SEASON, table, champ, champ,
                     _text(controls, column),
                     f"controls.{champ.casefold()}",
-                    idMangt=management_id, SeasonOrder=1, PlantOrder=1,
+                    idMangt=management_id, SeasonOrder=order,
+                    PlantOrder=1,
                 )
                 self.declare("*SIMULATION CONTROLS", column,
                              Coverage.MAPPED if column in controls
@@ -1027,25 +1146,16 @@ class _Mapper:
             initial, self.soils_by_code.get(field.get("ID_SOIL"))
             if field else None,
         ) if initial else None
-        if point_id and start_year:
-            end_year, end_day = self.simulation_end(
+        return {
+            "point_id": point_id,
+            "soil_id": soil_id,
+            "id_ini": id_ini,
+            "start_year": start_year,
+            "start": start,
+            "end": self.simulation_end(
                 start_year, self.sowing_doy, harvest_days,
-            )
-            self.add("SimUnitList", {
-                "idsim": identity.simulation(
-                    point_id, start_year, management_id,
-                ),
-                "StartYear": start[0],
-                "StartDay": start[1],
-                "EndYear": end_year,
-                "EndDay": end_day,
-                "idPoint": point_id,
-                "idMangt": management_id,
-                "idsoil": soil_id,
-                "idIni": id_ini,
-                "idOption": 1,
-                "idExperiment": self.x.code,
-            }, ("idsim",))
+            ),
+        }
 
     # --- the whole experiment --------------------------------------------
 
@@ -1056,9 +1166,10 @@ class _Mapper:
             code[:4].upper(): series for code, series in weather.items()
         }
         self.sowing_doy = None
+        self.sowing_date = None
         self.general()
-        for treatment in self.x.treatments:
-            self.treatment(treatment)
+        for number, components in self.x.rotations().items():
+            self.rotation(number, components)
         self.unused_levels()
         for section, reason in DROPPED.items():
             klass = {

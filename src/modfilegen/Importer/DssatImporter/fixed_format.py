@@ -38,9 +38,11 @@ from modfilegen.Importer.provenance import Origin, Sourced, sourced
 
 __all__ = [
     "MISSING",
+    "SLACK_FOR_EXTENSION",
     "JOINED_NAMES",
     "OPENERS",
     "PLUMBING",
+    "has_number",
     "is_blank",
     "is_comment",
     "without_inline_comment",
@@ -132,6 +134,23 @@ def is_absent(raw: Optional[str]) -> bool:
     return False
 
 
+def has_number(raw: Optional[str]) -> bool:
+    """Whether a field holds anything a reader can take as a number.
+
+    Tells "it said nothing usable" from "it said something I cannot read".
+    ``'m  -99'`` is the first: ``-99m`` overflows its six characters and
+    the stray ``m`` lands at the head of the next field, so the number is
+    there and means *not measured*. ``'FROM HIGH PLAINS'`` is the second,
+    and worth reporting.
+    """
+    if raw is None:
+        return False
+    return any(
+        _number_token(token) is not None
+        for token in raw.strip().strip(PLUMBING).split()
+    )
+
+
 def as_number(raw: Optional[str], first: bool = False) -> Optional[float]:
     """A field as a number, or ``None`` when it says nothing.
 
@@ -180,6 +199,15 @@ def as_text(raw: Optional[str]) -> Optional[str]:
     return raw.strip()
 
 
+#: How much blank header there must be after a name before its field may
+#: be extended past it. ``ID_SOIL    FLNAME`` has four and needs the
+#: extension; ``@N R`` has one and must not have it, because ``R`` is a
+#: rotation component that reaches 10 in a sequence and borrows ``N``'s
+#: trailing space. Two is the other case to exclude: ``  PPOP  PPOE`` are
+#: right-aligned neighbours whose values can fill their fields.
+SLACK_FOR_EXTENSION = 3
+
+
 @dataclass(frozen=True)
 class Column:
     """One column of a ruler: its name and the span of its field.
@@ -187,11 +215,20 @@ class Column:
     ``end`` is ``None`` for the last column, whose field runs to the end of
     the line -- a name column is left-aligned and routinely longer than the
     header that introduces it.
+
+    ``slack`` is the blank header between this name and the next, which is
+    what says whether the field may be extended past where the header
+    stops. See :data:`SLACK_FOR_EXTENSION`.
     """
 
     name: str
     start: int
     end: Optional[int]
+    slack: int = 0
+
+    @property
+    def extendable(self) -> bool:
+        return self.end is None or self.slack >= SLACK_FOR_EXTENSION
 
     def slice(self, line: str) -> str:
         """The field of ``line``, extended if it would end mid-value.
@@ -214,9 +251,10 @@ class Column:
         if self.end is None:
             return line[self.start:]
         end = self.end
-        while end < len(line) and not line[end].isspace() and (
-            end > self.start and not line[end - 1].isspace()
-        ):
+        while self.extendable and end < len(line) and \
+                not line[end].isspace() and (
+                    end > self.start and not line[end - 1].isspace()
+                ):
             end += 1
         return line[self.start:end]
 
@@ -288,8 +326,17 @@ class Ruler:
         columns: List[Column] = []
         for index, (name, ends) in enumerate(named):
             start = 0 if index == 0 else named[index - 1][1]
-            end = None if index == len(named) - 1 else ends
-            columns.append(Column(name=name, start=start, end=end))
+            last = index == len(named) - 1
+            end = None if last else ends
+            # The blank header before the next name, which decides whether
+            # this field may reach past where its own name stops.
+            slack = 0
+            if not last:
+                following = header[ends:]
+                slack = len(following) - len(following.lstrip())
+            columns.append(
+                Column(name=name, start=start, end=end, slack=slack)
+            )
         return cls(columns=tuple(columns), line=line, text=header)
 
     @property
@@ -326,9 +373,10 @@ class Ruler:
                 cursor = len(line)
                 continue
             end = max(column.end, start)
-            while end < len(line) and not line[end].isspace() and (
-                end > start and not line[end - 1].isspace()
-            ):
+            while column.extendable and end < len(line) and \
+                    not line[end].isspace() and (
+                        end > start and not line[end - 1].isspace()
+                    ):
                 end += 1
             found[column.name] = line[start:end]
             cursor = end

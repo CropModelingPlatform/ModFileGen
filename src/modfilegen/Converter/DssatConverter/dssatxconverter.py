@@ -2240,10 +2240,20 @@ class DssatXConverter(Converter):
             fileContent += "\n"
         else: fileContent += writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection, Dv_ferti, parameter_resolver)
         
-        # Residues and organic fertilizer
+        # Residues and organic fertilizer. Guarded like the fertiliser
+        # block above, which it was not: a management with no organic
+        # fertilisation carries the placeholder policy code "0", and the
+        # query then joined the placeholder OrganicFOperations row whose
+        # amounts are NULL -- so the block crashed formatting a None. It
+        # held only as long as the placeholder's TypeResidues matched
+        # nothing in ListResidues, which a rotation with real tillage
+        # operations broke.
         dssat_tableName = "dssat_x_residues"
         dssat_tableId = "dssat_x_exp_id"
-        fileContent += writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Connection, master_input_connection, parameter_resolver)
+        if rows[0]["OFertiPolicyCode"] == "0":
+            fileContent += "\n"
+        else:
+            fileContent += writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Connection, master_input_connection, parameter_resolver)
         
         # CHEMICAL APPLICATIONS    No Chemical Application in the database
         dssat_tableName = "dssat_x_chemical_application"

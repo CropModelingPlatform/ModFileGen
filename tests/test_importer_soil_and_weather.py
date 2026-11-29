@@ -274,13 +274,13 @@ def test_every_station_of_the_corpus_reads_every_day():
     assert refused == [], refused[:5]
     assert len(stations) == 212
     assert days == 582783
-    # 330 cells of 582 783 are malformed in the corpus itself: three
+    # 395 cells of 582 783 are malformed in the corpus itself: three
     # values jammed into one field with no separator
     # (`'   5.25-10.00-13.00'`), a sentence in the last column
     # (`'Wind data from Ames 8 WSW'`), an inline note. They are recorded,
     # which is the point -- a reader that returned None for them without
-    # a word would lose 330 measurements and nobody would know.
-    assert problems == 330
+    # a word would lose them and nobody would know.
+    assert problems == 395
 
 
 @pytest.mark.skipif(

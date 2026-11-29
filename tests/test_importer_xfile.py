@@ -309,5 +309,10 @@ def test_every_x_file_of_the_corpus_reads():
 
     assert failures == [], failures[:5]
     assert read == 300
-    assert treatments == 1818
+    # Treatment *rows*, not treatments: a sequence experiment repeats its
+    # treatment number for every component of the rotation and numbers
+    # them in R, so 1866 rows make 1755 treatments. It was 1818 rows while
+    # a rotation component past 9 overflowed its field and read as a
+    # treatment of its own -- `N = 110` for `N = 1, R = 10`.
+    assert treatments == 1866
     assert disagree == 5, "five files declare a code that is not their own"

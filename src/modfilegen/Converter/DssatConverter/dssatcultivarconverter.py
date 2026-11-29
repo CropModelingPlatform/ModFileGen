@@ -32,6 +32,13 @@ def cultivar_code_for_version(dscrop, dssat_version):
     base_dscrop = re.sub(r"(?:047|048)$", "", str(dscrop).strip())
     return base_dscrop + suffix
 
+#: The crop code of a season with nothing growing. DSSAT writes it as a
+#: component of a rotation, with a cultivar line of its own
+#: (``FA IB0001 FALLOW``) and even a planting record, so it is a season
+#: like any other -- it simply has no genotype files.
+FALLOW = "FA"
+
+
 class DssatCultivarConverter(Converter):
     def __init__(self):
         super().__init__()
@@ -45,6 +52,17 @@ class DssatCultivarConverter(Converter):
         check(ST[-1], master_input_connection, "standard")
         df_sim = pd.read_sql(sq, master_input_connection)
         rows = df_sim.to_dict('records')
+
+        crop = str(rows[0]["crop"] or "").strip().upper()
+        # A fallow season has no plant to grow and no genotype files:
+        # DSSAT ships none for FA and forces the CROPGRO module for it
+        # (IPSIM.for:710). It is still a season of the management -- a
+        # rotation carries the soil through the bare period -- so it is
+        # exported like any other, minus the files that do not exist.
+        if crop == FALLOW:
+            if not os.path.exists(usmdir):
+                os.makedirs(usmdir)
+            return crop
 
         # DSSAT crop model = current crop code (CG) + model (DSCROP), e.g. MZCER047.
         cultivar_code = rows[0]["crop"] + cultivar_code_for_version(

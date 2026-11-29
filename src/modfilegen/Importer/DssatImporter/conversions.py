@@ -21,6 +21,7 @@ __all__ = [
     "calendar_year",
     "yyddd_to_date",
     "date_to_doy",
+    "days_between",
     "fine_earth_fraction",
     "from_fine_earth",
     "wind_from_km_per_day",
@@ -57,6 +58,33 @@ def yyddd_to_date(value: str) -> Tuple[int, int]:
 def date_to_doy(value: str) -> int:
     """The day of year of a ``yyddd`` date, dropping the year."""
     return yyddd_to_date(value)[1]
+
+
+def days_between(sowing: str, operation: str) -> Optional[int]:
+    """How many days after sowing an operation falls.
+
+    ``DIrrigation``, ``Dferti`` and ``DSTill`` are days from sowing, and
+    the difference has to be between **dates** and not between days of
+    year. A rotation breaks the shortcut: ``MSKB8901`` tills on 91115 in a
+    season sown 90291, which is 189 days later -- while the days of year
+    differ by -176, and the export then reconstructs April 1990 instead of
+    April 1991. The successive converter caught it, refusing a season
+    whose first operation preceded the one before.
+
+    Negative is normal and meaningful: a pre-sowing tillage or an
+    irrigation ten days before the crop goes in.
+    """
+    from datetime import date
+
+    try:
+        sowing_year, sowing_doy = yyddd_to_date(sowing)
+        operation_year, operation_doy = yyddd_to_date(operation)
+    except ValueError:
+        return None
+    return (
+        date(operation_year, 1, 1).toordinal() + operation_doy
+        - date(sowing_year, 1, 1).toordinal() - sowing_doy
+    )
 
 
 def fine_earth_fraction(coarse_fragments: Optional[float]) -> float:
@@ -145,6 +173,7 @@ def nitrogen_stock(
 CLASSES = {
     "yyddd_to_date": Conversion.WITH_CONTEXT,
     "date_to_doy": Conversion.WITH_CONTEXT,
+    "days_between": Conversion.WITH_CONTEXT,
     "from_fine_earth": Conversion.WITH_CONTEXT,
     "wind_from_km_per_day": Conversion.INVERTIBLE,
     "available_water_percent": Conversion.WITH_CONTEXT,

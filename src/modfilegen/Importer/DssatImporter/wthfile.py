@@ -104,9 +104,13 @@ def read_series(
                         values[name] = ff.as_number(
                             cell, first=name == ruler.columns[-1].name,
                         )
-                        if values[name] is None and not ff.is_absent(cell):
+                        if values[name] is None and cell and cell.strip() \
+                                and not ff.has_number(cell):
                             # The field said something and no reader could
-                            # make a number of it. Kept as a problem
+                            # make a number of it -- not merely something
+                            # that reads as absent, which `-99m` spilling
+                            # its letter into the next field does. Kept as
+                            # a problem
                             # rather than raised, because one bad cell must
                             # not lose twenty years of weather -- and
                             # recorded rather than dropped, because a

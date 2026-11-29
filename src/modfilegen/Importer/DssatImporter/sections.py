@@ -243,7 +243,7 @@ def parse_treatments(section: ff.Section, file: str) -> Mapping[int, ex.Level]:
     """
     found: Dict[int, ex.Treatment] = {}
     for ruler, rows in section.blocks():
-        for number, line in rows:
+        for index, (number, line) in enumerate(rows, start=1):
             record = ruler.read(line, file, number, section.name)
             level = _level_number(record, ruler)
             record = ruler.read(line, file, number, section.name, level)
@@ -258,7 +258,12 @@ def parse_treatments(section: ff.Section, file: str) -> Mapping[int, ex.Level]:
                     fields[name] = record.integer_of(name)
                 else:
                     fields[name] = record.text_of(name)
-            found[level] = ex.Treatment(number=level, fields=fields)
+            # Keyed by the row's place in the file, not by its treatment
+            # number: a sequence experiment repeats N for every component
+            # of the rotation and numbers them in R, so keying on N kept
+            # the last component and lost the rotation -- nine seasons of
+            # MSKB8901 became one.
+            found[index] = ex.Treatment(number=level, fields=fields)
     return found
 
 

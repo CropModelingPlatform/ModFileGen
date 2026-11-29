@@ -29,7 +29,7 @@ as a missing attribute without duplicating the file format.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterator, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from modfilegen.Importer.provenance import Origin, Sourced
 
@@ -390,6 +390,24 @@ class Treatment(Level):
     def name(self) -> str:
         return str(self.get("TNAME", "")).strip()
 
+    @property
+    def treatment_number(self) -> int:
+        """``N``: which treatment this row belongs to.
+
+        A sequence experiment repeats it for every component of the
+        rotation, so it identifies the rotation and not the row.
+        """
+        return int(self.get("N", self.number) or self.number)
+
+    @property
+    def season(self) -> int:
+        """``R``: which season of the rotation this row is.
+
+        1 for an experiment that is not a sequence, which is every
+        treatment of an ordinary X file.
+        """
+        return int(self.get("R", 1) or 1)
+
     def points_at(self, pointer: str) -> int:
         """The level this treatment points at, or 0 for none."""
         if pointer not in self.POINTERS:
@@ -598,6 +616,36 @@ class Experiment:
         },
         repr=False,
     )
+
+    def rotations(self) -> "Mapping[int, Tuple[Treatment, ...]]":
+        """``{treatment number: its components, in season order}``.
+
+        One entry per treatment. An ordinary X file gives one component
+        each -- eight treatments of one season for ``BRPI0202`` -- and a
+        sequence gives the rotation: ``MSKB8901`` is one treatment of nine
+        seasons, maize and soybean alternating with fallow.
+
+        This is the shape ``CropManagement`` wants: one ``idMangt`` with a
+        row per ``SeasonOrder``, which is what the successive converter
+        reads and what the fixture's ``ROT_MAIZE_PEANUT_3Y`` looks like.
+        """
+        grouped: Dict[int, List[Treatment]] = {}
+        for treatment in self.treatments:
+            grouped.setdefault(treatment.treatment_number, []).append(
+                treatment
+            )
+        return {
+            number: tuple(sorted(components, key=lambda row: row.season))
+            for number, components in sorted(grouped.items())
+        }
+
+    @property
+    def is_sequence(self) -> bool:
+        """Whether any treatment runs more than one season."""
+        return any(
+            len(components) > 1
+            for components in self.rotations().values()
+        )
 
     @property
     def declared_code_disagrees(self) -> bool:

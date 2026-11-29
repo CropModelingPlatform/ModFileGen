@@ -347,12 +347,87 @@ and linked to an issue or pull request when one exists.
   `dssat_x_automatic_planting` as its example of a table nobody honours.
   It now uses `dssat_x_field`, where `FLDT` still cannot be overridden.
 
-- [ ] **`applicability.py`** (stage 2) is the one piece still missing: an
-  experiment DSSAT can express and `MasterInput` cannot fails somewhere
-  inside the mapping instead of being refused by name before anything is
-  read. The clearest case today is a cultivar whose genotype is not in
-  the available `.CUL` -- the import accepts it and DSSAT dies at run
-  time on a genotype it cannot find.
+- [x] **Stage 2 exists**: `Importer/DssatImporter/applicability.py`, with
+  `NotImportable`, one named rule per refusal, and a `survey()` that
+  reports a corpus by reason. Called from `import_command` before the
+  soil or the weather is read and long before anything is written, so a
+  refusal is never a half-written database. Over the 300 X files:
+  **269 importable**, 14 refused for an environment modification, 12 for
+  a crop whose plant model nothing knows, 5 for a chemical application.
+
+  `MODEL_FAMILY` went from 31 crops to 44, **derived from the file names
+  in DSSAT 4.8.5's own `Data/Genotype`** -- `LTGRO048.CUL` says lentil is
+  a CROPGRO crop -- which took the unknown-crop refusals from 78 to 12.
+  The remaining twelve are crops DSSAT ships no genotype for either.
+
+- [x] **A rotation imports.** A `.SQX` repeats the treatment number and
+  numbers the components of the rotation in `R`; keyed on `N`, the nine
+  components of `MSKB8901` became one and the rotation vanished -- the
+  same defect as `*FERTILIZERS`, with more at stake. `Treatment` now has
+  `treatment_number` and `season`, `Experiment.rotations()` groups them,
+  and the mapping writes **one** `idMangt` with a `CropManagement` row
+  per `SeasonOrder` and **one** `SimUnitList` spanning the rotation --
+  which is the shape the successive converter reads and what the
+  fixture's `ROT_MAIZE_PEANUT_3Y` looks like. An ordinary X file is a
+  rotation of one season, so nothing downstream needs two code paths.
+
+  `MSKB8901` gives nine seasons with `SeasonYearOffset` 0,0,1,1,2,2,3,3,4
+  and ten tillage passes, and the generated `.SQX` carries all nine
+  components with their own cultivars, plantings and tillage.
+
+  **Five findings on the way, four of them defects.**
+
+  1. *A fallow season is a season.* It was refused for a while and should
+     not have been: DSSAT writes it as a component with a cultivar line
+     of its own (`FA IB0001 FALLOW`) and a planting record, and **all
+     eleven sequence experiments use them** -- refusing fallow would have
+     refused every rotation in the corpus. What it lacks is genotype
+     files, which is the export's business:
+     `dssatcultivarconverter` now returns early for `FA`, since DSSAT
+     ships none and forces the CROPGRO module for it
+     (`IPSIM.for:710`).
+  2. *An operation's offset is a difference of **dates**, not of days of
+     year.* `MSKB8901` tills on 91115 in a season sown 90291 -- 189 days
+     later, while the days of year differ by -176. Taken as days of year
+     the export rebuilt April 1990, and the successive converter refused
+     the season by name: "Season 4 first operation on 1990-04-25 is not
+     after the preceding season operation on 1990-05-29". `days_between`
+     replaces the subtraction in all three operation families. Invisible
+     on `BRPI0202`, where every operation is in its sowing year.
+  3. *`writeBlockResidues` was called without a guard*, unlike the
+     fertiliser block above it. A management with no organic
+     fertilisation carries the placeholder code `"0"`, and the query then
+     joined the placeholder `OrganicFOperations` row whose amounts are
+     NULL -- so the block crashed formatting a `None`. It held only as
+     long as the placeholder's `TypeResidues` matched nothing in
+     `ListResidues`, which a rotation with real tillage operations broke.
+  4. *My own field extension broke `@N R`.* The repair that reads
+     `ID_SOIL` whole also swallowed `R` when it reaches 10, because
+     ``@N`` and ``R`` are back-to-back one-character fields -- 48 rows of
+     the corpus read as a treatment of their own (`N = 110` for
+     `N = 1, R = 10`). The extension now needs three characters of blank
+     header to be allowed, which `ID_SOIL    FLNAME` has and `@N R` does
+     not.
+  5. *Tillage was unmapped.* The coverage rule caught it on the first
+     sequence import: `SoilTillPolicy` and `SoilTillageOperations` are
+     written now, with `TIMPL` and `TDEP` as operation overrides.
+
+- [ ] **A rotation does not yet run.** The import and the export both
+  produce a correct nine-component `.SQX`, and DSSAT then stops with a
+  floating-point exception and no `ERROR.OUT`. The lead is in
+  `MgmtOps.for:130`: for a fallow component in sequence mode with
+  `IHARI /= 'D'`, DSSAT computes the year difference **from `HDATE` of
+  `*HARVEST DETAILS`**, by calling `IPAHAR`. So a fallow season needs its
+  harvest date for DSSAT to advance the year, and the import maps
+  `HDATE` only into `DHarvest`. That is the next thing to chase.
+
+- [ ] `MODEL_FAMILY` is a static table and DSSAT resolves the same thing
+  through `DSSATPRO` at run time (`IPSIM.for:703`, `MODEL_NAME`), so a
+  crop added to DSSAT needs a line here. Reading the genotype directory
+  instead would not drift -- the family is in the file names -- and would
+  also let applicability refuse a cultivar whose genotype is absent,
+  which is still the clearest gap: the import accepts it and DSSAT dies
+  at run time on a genotype it cannot find.
 
 - [ ] An X file whose dates are **relative** is refused rather than read.
   When `PLANT`, `IRRIG` or `FERTI` is `D` in the simulation controls,

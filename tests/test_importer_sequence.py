@@ -1,0 +1,319 @@
+"""Importing a rotation: a sequence experiment, not eight separate ones.
+
+A `.SQX` differs from an ordinary X file in one structural way that
+changes everything downstream: **the treatment number repeats** and the
+`R` column numbers the components of the rotation.
+
+    @N R O C TNAME.................... CU FL SA IC MP MI MF MR MC MT ME MH SM
+     1 1 1 0 LTER TREAT 1 HI MZ         1  1  0  1  1  0  1  0  0  1  0  1  1
+     1 2 1 0 LTER TREAT 1 HI FA         2  1  0  0  2  0  0  0  0  2  0  2  1
+     1 3 1 0 LTER TREAT 1 HI SB         3  1  0  0  3  0  0  0  0  0  0  3  2
+
+Keyed on `N`, the nine components of `MSKB8901` became one and the
+rotation vanished -- the same defect as `*FERTILIZERS`, with more at
+stake. These tests hold the shape: one `idMangt`, a `CropManagement` row
+per `SeasonOrder`, one `SimUnitList` for the whole rotation.
+"""
+
+import re
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from modfilegen.Importer.DssatImporter import (
+    applicability,
+    conversions as cv,
+    mapping,
+    solfile,
+    wthfile,
+    xfile,
+)
+from modfilegen.Importer.DssatImporter.defaults import DefaultOracle
+from modfilegen.parameter_resolver import ParameterResolver
+
+CORPUS = Path("/home/midingoyi/projects/dssat-csm-data")
+SEQUENCE = CORPUS / "Sequence" / "MSKB8901.SQX"
+needs_corpus = pytest.mark.skipif(
+    not SEQUENCE.is_file(), reason="dssat-csm-data is not on this machine"
+)
+
+# MSKB8901.SQX, abridged to three components and their levels.
+EXCERPT = """*EXP.DETAILS: MSKB8901SQ KELLOGG BIOLOGICAL STATION
+
+*TREATMENTS                        -------------FACTOR LEVELS------------
+@N R O C TNAME.................... CU FL SA IC MP MI MF MR MC MT ME MH SM
+ 1 1 1 0 LTER TREAT 1 HI MZ         1  1  0  1  1  0  0  0  0  0  0  0  1
+ 1 2 1 0 LTER TREAT 1 HI FA         2  1  0  0  2  0  0  0  0  0  0  0  1
+ 1 3 1 0 LTER TREAT 1 HI SB         3  1  0  0  3  0  0  0  0  0  0  0  1
+
+*CULTIVARS
+@C CR INGENO CNAME
+ 1 MZ IB0089 GREAT LAKES 582
+ 2 FA IB0001 FALLOW
+ 3 SB MS0077 PIO9272 (00)
+
+*FIELDS
+@L ID_FIELD WSTA....  FLSA  FLOB  FLDT  FLDD  FLDS  FLST SLTX  SLDP  ID_SOIL    FLNAME
+ 1 MSKB0001 MSKB8901   -99     0 DR000     0     0 00000 -99    180  MSKB890001 KBS LTER
+
+*INITIAL CONDITIONS
+@C   PCR ICDAT  ICRT  ICND  ICRN  ICRE  ICWD ICRES ICREN ICREP ICRIP ICRID ICNAME
+ 1    MZ 89060   -99   -99     1     1   -99  1000   0.8   -99   100    15 start
+
+*PLANTING DETAILS
+@P PDATE EDATE  PPOP  PPOE  PLME  PLDS  PLRS  PLRD  PLDP  PLWT  PAGE  PENV  PLPH  SPRL                        PLNAME
+ 1 89124   -99   6.2   6.2     S     R    76     0     5   -99   -99   -99   -99     0                        -99
+ 2 89267   -99   6.2   6.2     S     R    76     0     5   -99   -99   -99   -99     0                        -99
+ 3 90149   -99    47    47     S     R    20     0     5   -99   -99   -99   -99     0                        -99
+
+*SIMULATION CONTROLS
+@N GENERAL     NYERS NREPS START SDATE RSEED SNAME.................... SMODEL
+ 1 GE              5     1     S 89060  2150 KBS LTER
+@N OPTIONS     WATER NITRO SYMBI PHOSP POTAS DISES  CHEM  TILL   CO2
+ 1 OP              Y     Y     N     N     N     N     N     Y     M
+@N MANAGEMENT  PLANT IRRIG FERTI RESID HARVS
+ 1 MA              R     R     R     N     M
+"""
+
+
+@pytest.fixture
+def experiment():
+    return xfile.read_text(EXCERPT, "Sequence/MSKB8901.SQX")
+
+
+# --- the reader ------------------------------------------------------------
+
+
+def test_every_component_of_the_rotation_survives(experiment):
+    """Keyed on the treatment number, nine components became one."""
+    assert len(experiment.treatments) == 3
+    assert [t.season for t in experiment.treatments] == [1, 2, 3]
+    assert {t.treatment_number for t in experiment.treatments} == {1}
+
+
+def test_the_components_are_grouped_into_one_rotation(experiment):
+    rotations = experiment.rotations()
+
+    assert list(rotations) == [1]
+    assert len(rotations[1]) == 3
+    assert experiment.is_sequence
+
+
+def test_an_ordinary_experiment_is_a_rotation_of_one_season():
+    """The same shape, so nothing downstream needs two code paths: eight
+    treatments of one season each."""
+    ordinary = xfile.read_text(
+        EXCERPT.replace(" 1 2 1 0", " 2 1 1 0").replace(" 1 3 1 0", " 3 1 1 0"),
+        "Maize/X.MZX",
+    )
+
+    assert list(ordinary.rotations()) == [1, 2, 3]
+    assert all(len(c) == 1 for c in ordinary.rotations().values())
+    assert not ordinary.is_sequence
+
+
+def test_a_component_past_nine_is_not_a_treatment_of_its_own():
+    """`R` is one character wide and borrows `N`'s trailing space, so
+    ` 110 1 0 ...` is N = 1, R = 10 -- and read as N = 110 it became a
+    treatment of its own. 48 rows of the corpus are in that state."""
+    sequence = xfile.read_text(
+        EXCERPT.replace(" 1 3 1 0 LTER TREAT 1 HI SB",
+                        " 110 1 0 LTER TREAT 1 HI SB"),
+        "Sequence/X.SQX",
+    )
+
+    last = sequence.treatments[-1]
+    assert last.treatment_number == 1
+    assert last.season == 10
+    assert list(sequence.rotations()) == [1]
+
+
+# --- a fallow season ------------------------------------------------------
+
+
+def test_a_fallow_season_is_a_season_and_not_a_refusal(experiment):
+    """It was refused for a while, and should not have been: DSSAT writes
+    it as a component with a cultivar line of its own
+    (`FA IB0001 FALLOW`) and a planting record. What it lacks is genotype
+    files, which is the export's business."""
+    applicability.check(experiment)          # does not raise
+
+    fallow = experiment.treatments[1]
+    cultivar = experiment.level_for(fallow, "CU")
+    assert cultivar.get("CR") == "FA"
+    assert cultivar.get("CNAME") == "FALLOW"
+    assert experiment.level_for(fallow, "MP").get("PDATE") == "89267"
+
+
+def test_fallow_has_a_model_family_even_though_it_grows_nothing():
+    """DSSAT forces CROPGRO for a fallow (IPSIM.for:710)."""
+    assert mapping.MODEL_FAMILY["FA"] == "CRGRO"
+
+
+# --- an operation dated across a year boundary ----------------------------
+
+
+def test_an_offset_is_a_difference_of_dates_and_not_of_days():
+    """MSKB8901 tills on 91115 in a season sown 90291: 189 days later,
+    while the days of year differ by -176. Taken as days of year, the
+    export rebuilt April 1990 and the successive converter refused the
+    season -- "Season 4 first operation on 1990-04-25 is not after the
+    preceding season operation on 1990-05-29"."""
+    assert cv.days_between("90291", "91115") == 189
+    assert cv.date_to_doy("91115") - cv.date_to_doy("90291") == -176
+    # Negative is normal and meaningful: a pre-sowing tillage.
+    assert cv.days_between("89124", "89111") == -13
+    assert cv.days_between("89124", None) is None
+
+
+# --- the mapping ----------------------------------------------------------
+
+
+@pytest.fixture
+def change(masterinput_copy, modelsdictionary_db):
+    experiment = xfile.read_text(EXCERPT, "Sequence/MSKB8901.SQX")
+    master = sqlite3.connect(str(masterinput_copy))
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        oracle = DefaultOracle(ParameterResolver(dictionary, master))
+        yield mapping.map_experiment(experiment, oracle, {}, {})
+    finally:
+        dictionary.close()
+        master.close()
+
+
+def test_one_management_with_a_row_per_season(change):
+    """Not three managements: one, with three seasons -- the shape the
+    successive converter reads and what the fixture's
+    ROT_MAIZE_PEANUT_3Y looks like."""
+    rows = change.rows_of("CropManagement")
+
+    assert len(rows) == 3
+    assert {row.values["idMangt"] for row in rows} == {"MSKB8901SQ_T1"}
+    assert [row.values["SeasonOrder"] for row in rows] == [1, 2, 3]
+
+
+def test_the_season_year_offset_is_counted_from_the_first_season(change):
+    """The export rebuilds each sowing as StartYear + SeasonYearOffset, so
+    89, 89 and 90 give 0, 0 and 1."""
+    rows = change.rows_of("CropManagement")
+
+    assert [row.values["SeasonYearOffset"] for row in rows] == [0, 0, 1]
+    assert [row.values["sowingdate"] for row in rows] == [124, 267, 149]
+
+
+def test_each_season_keeps_its_own_cultivar(change):
+    rows = change.rows_of("CropManagement")
+    cultivars = {
+        row.values["IdCultivar"]: row.values["IdcultivarDssat"]
+        for row in change.rows_of("ListCultivars")
+    }
+
+    assert [cultivars[row.values["Idcultivar"]] for row in rows] == \
+        ["IB0089", "IB0001", "MS0077"]
+
+
+def test_no_simulation_without_a_station(change):
+    """A simulation needs a point, and this excerpt was mapped without
+    the weather, so none is written -- rather than a row whose idPoint is
+    null. The window of a real rotation is asserted below, on the file."""
+    assert change.rows_of("SimUnitList") == ()
+
+
+def test_a_per_season_override_names_its_own_season(change):
+    """A row-spacing of 20 cm belongs to the soybean season and not to the
+    maize ones, so SeasonOrder is part of the key."""
+    spacings = {
+        override.qualifiers["SeasonOrder"]: override.value
+        for override in change.overrides
+        if override.parameter == "ROWSPC"
+    }
+
+    assert spacings == {1: "76", 2: "76", 3: "20"}
+
+
+# --- the whole corpus of sequences ----------------------------------------
+
+
+@needs_corpus
+def test_every_sequence_experiment_of_the_corpus_reads():
+    """Eleven of them, and every one is a rotation with fallow seasons --
+    which is why refusing fallow would have refused them all."""
+    found = {}
+    for path in sorted((CORPUS / "Sequence").glob("*.SQX")):
+        experiment = xfile.read_x_file(path)
+        found[path.name] = (
+            len(experiment.rotations()), len(experiment.treatments),
+        )
+
+    assert len(found) == 11
+    assert found["MSKB8901.SQX"] == (1, 9)
+    assert found["CHWC0012.SQX"] == (1, 17)
+    assert found["UFGA7803.SQX"] == (2, 4)
+    assert all(seasons > rotations for rotations, seasons in found.values())
+
+
+@needs_corpus
+def test_the_corpus_is_mostly_importable_and_the_rest_says_why():
+    """What a survey of 300 experiments reports. The numbers are the
+    measure of how much of DSSAT MasterInput covers, and the reasons are
+    the work list."""
+    experiments = [
+        xfile.read_x_file(path)
+        for path in sorted(CORPUS.glob("*/*"))
+        if re.fullmatch(r"\.\w\wX", path.suffix, re.I)
+    ]
+
+    survey = applicability.survey(experiments)
+
+    assert len(survey["importable"]) == 269
+    assert len(survey["reject_an_unknown_crop"]) == 12
+    assert len(survey["reject_an_environment_modification"]) == 14
+    assert len(survey["reject_a_chemical_application"]) == 5
+    assert sum(len(codes) for codes in survey.values()) == 300
+
+
+@needs_corpus
+def test_a_real_rotation_imports(masterinput_copy, modelsdictionary_db):
+    """MSKB8901 end to end: nine seasons under one management, from the
+    file on disk."""
+    experiment = xfile.read_x_file(SEQUENCE)
+    soils = {
+        code: solfile.find_profile(code, CORPUS / "Soil")
+        for code in {
+            field.get("ID_SOIL") for field in experiment.fields_.values()
+            if field.get("ID_SOIL")
+        }
+    }
+    weather = {
+        station[:4].upper(): wthfile.read_station(station, CORPUS / "Weather")
+        for station in {
+            field.get("WSTA") for field in experiment.fields_.values()
+            if field.get("WSTA")
+        }
+    }
+    master = sqlite3.connect(str(masterinput_copy))
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        oracle = DefaultOracle(ParameterResolver(dictionary, master))
+        change = mapping.map_experiment(experiment, oracle, soils, weather)
+    finally:
+        dictionary.close()
+        master.close()
+
+    seasons = change.rows_of("CropManagement")
+    assert len(seasons) == 9
+    assert [row.values["SeasonYearOffset"] for row in seasons] == \
+        [0, 0, 1, 1, 2, 2, 3, 3, 4]
+    simulation, = change.rows_of("SimUnitList")
+    assert simulation.values["StartYear"] == 1989
+    assert simulation.values["StartDay"] == 60          # ICDAT 89060
+    assert simulation.values["idMangt"] == "MSKB8901SQ_T1"
+    # Ten tillage passes over seven of the nine seasons: the soybean of
+    # season 3 and the maize of season 5 have none.
+    assert len(change.rows_of("SoilTillageOperations")) == 10
+    assert [
+        row.values["DSTill"]
+        for row in change.rows_of("SoilTillageOperations")[:4]
+    ] == [-13, -3, 243, 243]
