@@ -6,6 +6,7 @@ from openpyxl import load_workbook
 
 from modfilegen.utils.stics_cultivar_file import SticsCultivarFile
 from modfilegen.utils.stics_txt_to_xml import (
+    write_plant_xml,
     convert_plant_txt_to_xml,
     convert_soil_txt_to_xml,
     convert_initialization_txt_to_xml,
@@ -562,3 +563,60 @@ def test_general_parameters_preserve_every_ordered_occurrence(
     if source_name == "tempopar.sti":
         assert len(actual["CroCo"]) == 21
         assert actual["CroCo"] == expected["CroCo"]
+
+
+# --- the seam between the value source and the XML placement ---------------
+
+
+def test_write_plant_xml_places_values_with_no_text_file(tmp_path):
+    """The placement takes two mappings and no path.
+
+    This is the seam that lets a plant file come from somewhere other than
+    a JavaSTICS workspace: `convert_plant_txt_to_xml` is now the text
+    reader and nothing else, so a species built from MasterInput reaches
+    the same 252 species and 832 cultivar slots of a real v11 template by
+    the same code. Nothing here opens a .txt.
+    """
+    template = _template(tmp_path / "template.xml")
+
+    result = write_plant_xml(
+        {"codeplante": "mai", "codeoption": "2"},
+        {
+            "Pactol": {"stlevamf": "225", "hautmax": "2.0"},
+            "DK250": {"stlevamf": "250", "hautmax": "2.2"},
+        },
+        template,
+        tmp_path / "out.xml",
+    )
+
+    assert result.cultivars == 2
+    assert result.species_parameters_updated == 2
+    assert result.cultivar_parameters_updated == 4
+    root = ET.parse(tmp_path / "out.xml").getroot()
+    assert root.find(".//param[@nom='codeplante']").text == "mai"
+    assert root.find(".//option[@nom='option']").get("choix") == "2"
+    table = root.find(".//tv")
+    assert table.get("nb_varietes") == "2"
+    # The mapping's order is the file's order, which is what `variete`
+    # indexes into on the STICS side.
+    assert [v.get("nom") for v in table] == ["Pactol", "DK250"]
+    assert [v.find(".//param[@nom='stlevamf']").text for v in table] == ["225", "250"]
+
+
+def test_the_text_reader_and_the_placement_agree(tmp_path):
+    """Reading a file and passing its two mappings must give one XML."""
+    template = _template(tmp_path / "template.xml")
+    source = _write(
+        tmp_path / "ficplt.txt",
+        "codeplante\nmai\ncodeoption\n2\ncodevar\nPactol\nstlevamf\n225\n"
+        "hautmax\n2.0\n",
+    )
+
+    through_text = convert_plant_txt_to_xml(
+        source, template, tmp_path / "a.xml")
+    read = SticsCultivarFile.read(source)
+    direct = write_plant_xml(
+        read.species_parameters, read.cultivars, template, tmp_path / "b.xml")
+
+    assert through_text.cultivars == direct.cultivars
+    assert (tmp_path / "a.xml").read_bytes() == (tmp_path / "b.xml").read_bytes()
