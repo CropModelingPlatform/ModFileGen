@@ -203,6 +203,34 @@ def test_the_season_year_offset_is_counted_from_the_first_season(change):
     assert [row.values["sowingdate"] for row in rows] == [124, 267, 149]
 
 
+def test_the_offset_counts_from_the_start_year_and_not_the_first_sowing(
+    masterinput_copy, modelsdictionary_db
+):
+    """`sowing_year = StartYear + SeasonYearOffset`, and the start year is
+    the simulation's. A simulation that starts in 1988 and first sows in
+    1989 gives its first season an offset of **1**, not 0.
+
+    Counting from the first sowing gave the same answer on MSKB8901,
+    where the simulation starts in the year it first sows, which is why
+    nothing revealed it.
+    """
+    earlier = EXCERPT.replace("ICDAT  ICRT", "ICDAT  ICRT").replace(
+        " 1    MZ 89060", " 1    MZ 88330"
+    ).replace("     S 89060  2150", "     S 88330  2150")
+    experiment = xfile.read_text(earlier, "Sequence/MSKB8901.SQX")
+    master = sqlite3.connect(str(masterinput_copy))
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        oracle = DefaultOracle(ParameterResolver(dictionary, master))
+        change = mapping.map_experiment(experiment, oracle, {}, {})
+    finally:
+        dictionary.close()
+        master.close()
+
+    rows = change.rows_of("CropManagement")
+    assert [row.values["SeasonYearOffset"] for row in rows] == [1, 1, 2]
+
+
 def test_each_season_keeps_its_own_cultivar(change):
     rows = change.rows_of("CropManagement")
     cultivars = {

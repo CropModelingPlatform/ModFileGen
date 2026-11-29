@@ -996,12 +996,18 @@ class _Mapper:
         season's initial conditions and ends at the last season's harvest.
         """
         management_id = identity.management(self.x.code, number)
-        # The sowing years of the whole rotation, read before any of it is
-        # written: SeasonYearOffset is counted from the first season, and
-        # the export reconstructs each sowing as
-        # StartYear + SeasonYearOffset.
+        # SeasonYearOffset is counted from the **simulation's start
+        # year**, because the export reconstructs each sowing as
+        # StartYear + SeasonYearOffset. Counting it from the first
+        # season's own sowing is only the same thing when the simulation
+        # starts in the year it first sows: a simulation that starts in
+        # 1991 and sows in 1992 gives its first season an offset of 1.
+        #
+        # So the start year is settled before any season is written, from
+        # the first component's ICDAT, which is why it is read here and
+        # handed down.
         years = [self.sowing_year_of(component) for component in components]
-        base = next((year for year in years if year is not None), None)
+        base = self.rotation_start_year(components[0], years)
         seasons = []
         for order, component in enumerate(components, start=1):
             year = years[order - 1]
@@ -1027,6 +1033,23 @@ class _Mapper:
                 "idOption": 1,
                 "idExperiment": self.x.code,
             }, ("idsim",))
+
+    def rotation_start_year(self, first: ex.Treatment,
+                            sowing_years) -> Optional[int]:
+        """The year the simulation begins, which the offsets count from.
+
+        From the first component's ``ICDAT``, then its ``SDATE``, and only
+        then from its sowing -- the same order
+        :meth:`simulation_start` uses, because they must agree: the export
+        reads ``StartYear`` from ``SimUnitList`` and adds the offset.
+        """
+        start = self.simulation_start(
+            self.x.level_for(first, "IC"),
+            self.x.level_for(first, "SM"),
+            sowing_years[0] if sowing_years else None,
+            None,
+        )
+        return start[0] if start else None
 
     def sowing_year_of(self, treatment: ex.Treatment) -> Optional[int]:
         """The calendar year a component sows in, from its ``PDATE``."""
@@ -1124,6 +1147,9 @@ class _Mapper:
         start = self.simulation_start(
             initial, controls, start_year, self.sowing_doy,
         )
+        self.declare("*SIMULATION CONTROLS", "SDATE",
+                     Coverage.MAPPED if controls is not None
+                     and "SDATE" in controls else Coverage.NOT_APPLICABLE)
         point_id = soil_id = None
         if field is not None:
             station = field.get("WSTA")

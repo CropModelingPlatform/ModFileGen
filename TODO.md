@@ -375,6 +375,17 @@ and linked to an issue or pull request when one exists.
   and ten tillage passes, and the generated `.SQX` carries all nine
   components with their own cultivars, plantings and tillage.
 
+  **`SeasonYearOffset` counts from the simulation's start year**, not
+  from the first season's sowing: the export reconstructs each sowing as
+  `StartYear + SeasonYearOffset`, so a simulation that starts in 1991 and
+  first sows in 1992 gives its first season an offset of 1. The first
+  version counted from the first sowing, which is the same answer on
+  `MSKB8901` -- it starts in the year it first sows -- and wrong for any
+  experiment whose simulation opens before its first crop. The start year
+  is settled from the first component's `ICDAT` before any season is
+  written, in the same order `simulation_start` uses, because the two
+  have to agree.
+
   **Five findings on the way, four of them defects.**
 
   1. *A fallow season is a season.* It was refused for a while and should
