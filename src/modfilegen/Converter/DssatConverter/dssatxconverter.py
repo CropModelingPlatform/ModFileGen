@@ -755,6 +755,13 @@ def writeBlockPlantingDetail(
     fileContent += "\n"
     fileContent += "*PLANTING DETAILS\n"
     fileContent += siteColumnsHeader + "\n"
+    # A season with no sowing date declares no planting: a fallow
+    # component of a rotation, which DSSAT writes as MP = 0 in the
+    # treatment vector. The section is left with its ruler and no data
+    # line, which is what section_has_data() reads to set that pointer to
+    # zero. Without this the writer compared None to 365 and raised.
+    if pd.isna(dataTable["sowingdate"].values[0]):
+        return fileContent
     Dv = dictionary_or_override(DT, overrides, "LNPLT")
     fileContent += v_fmt_plant["P"].format(float(Dv))
     if dataTable["StartYear"].values[0] % 4 == 0:
@@ -962,6 +969,23 @@ def measured_amount(value, DT, champ):
     return float(DT[DT["Champ"] == champ]["dv"].values[0])
 
 
+def has_no_sowing_to_count_from(row_sowing, row_offset):
+    """Whether an operation's date cannot be placed in the calendar.
+
+    ``DIrrigation``, ``Dferti`` and ``DSTill`` are offsets from the
+    season's sowing, so a season that declares none -- a fallow component
+    of a rotation -- has nothing to add them to. The operation is left out
+    rather than written at a guessed date: DSSAT itself gives a fallow no
+    planting level, and an offset with no origin is not a date.
+
+    Three writers did ``sowingdate + offset`` outright and raised
+    ``unsupported operand type(s) for +: 'NoneType' and 'int'`` on the
+    first imported rotation whose fallows have no sowing at all,
+    ``CHWC0012.SQX``.
+    """
+    return pd.isna(row_sowing) or pd.isna(row_offset)
+
+
 def writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, master_input_connection, Dv_ferti, parameter_resolver=None):
     """The dated inorganic fertiliser applications.
 
@@ -988,6 +1012,10 @@ def writeBlockFertilizer(dssat_tableName, idSim, modelDictionary_Connection, mas
     fileContent += "*FERTILIZERS (INORGANIC)\n"
     fileContent += siteColumnsHeader + "\n"
     for i in range(dataTable.shape[0]):
+        if has_no_sowing_to_count_from(
+            dataTable["sowingdate"].values[i], dataTable["Dferti"].values[i]
+        ):
+            continue
         rw = DT[DT["Champ"] == "LNFER"]
         Dv = rw["dv"].values[0]
         fileContent += v_fmt_fertilizers["F"].format(float(Dv))
@@ -1114,6 +1142,10 @@ def writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Co
                 DT[DT["Champ"] == champ]["dv"].values[0],
             )
 
+        if has_no_sowing_to_count_from(
+            dataTable["sowingdate"].values[i], dataTable["Dferti"].values[i]
+        ):
+            continue
         fileContent += v_fmt_residues["R"].format(float(per_operation("LNRES")))
         ifert = int(dataTable["sowingdate"].values[i] + dataTable["Dferti"].values[i])
         if dataTable["Dferti"].values[i] == 0: ifert += 1
@@ -1245,6 +1277,10 @@ def writeBlockTillageRotation(dssat_tableName, idSim, modelDictionary_Connection
                 DT[DT["Champ"] == champ]["dv"].values[0],
             )
 
+        if has_no_sowing_to_count_from(
+            dataTable["sowingdate"].values[i], dataTable["DSTill"].values[i]
+        ):
+            continue
         fileContent += v_fmt_tillage["T"].format(float(per_operation("LNTIL")))
         ifert = int(dataTable["sowingdate"].values[i] + dataTable["DSTill"].values[i])
         if dataTable["StartYear"].values[i] % 4 == 0:

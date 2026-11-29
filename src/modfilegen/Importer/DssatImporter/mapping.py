@@ -825,11 +825,20 @@ class _Mapper:
     def model_family(self, crop: str) -> str:
         """The DSSAT plant model that grows ``crop``: ``MZ`` gives ``CER``.
 
-        From ``SMODEL`` when the experiment declares one -- it writes the
-        crop code and the family together, ``MZCER`` -- and from
-        :data:`MODEL_FAMILY` when it does not. A crop in neither is
-        refused by name: the wrong family is the wrong plant model, and
-        the run would be meaningless rather than merely wrong.
+        From :data:`MODEL_FAMILY`, which is read off the names of DSSAT's
+        own genotype files, and from ``SMODEL`` **only when it encodes the
+        crop code and the family together** -- ``MZCER`` does, and the
+        family is what follows the code. A crop in neither is refused by
+        name: the wrong family is the wrong plant model, and the run would
+        be meaningless rather than merely wrong.
+
+        ``SMODEL`` cannot be trusted further than that, because it names
+        the *model* and not the genotype files. ``CHWC0012.SQX`` declares
+        ``CRGRO`` for its cotton, which is CROPGRO's generic name, while
+        the files are ``COGRO048.*``; and this used to take the first
+        ``SMODEL`` of any simulation-control level, so the same ``CRGRO``
+        was handed to the wheat and the fallow of the same file. The
+        export then looked for ``COCRGRO048.CUL`` and stopped.
 
         The version is left off on purpose. The export strips a trailing
         ``047`` or ``048`` and appends the one it was asked for, so
@@ -838,13 +847,14 @@ class _Mapper:
         """
         for controls in self.x.simulation_controls.values():
             declared = controls.get("SMODEL") or controls.get("MODEL")
-            if declared:
-                family = str(declared).strip().upper()
-                if family.startswith(crop.upper()):
-                    family = family[len(crop):]
-                family = family.rstrip("0123456789")
-                if family:
-                    return family
+            if not declared:
+                continue
+            declared = str(declared).strip().upper()
+            if not declared.startswith(crop.upper()):
+                continue
+            family = declared[len(crop):].rstrip("0123456789")
+            if family:
+                return family
         try:
             return MODEL_FAMILY[crop.upper()]
         except KeyError:

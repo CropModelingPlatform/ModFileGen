@@ -737,7 +737,10 @@ def treatment_line(rotation, model_dictionary_connection, master_input_connectio
         "FL": 1,
         "SA": 1 if section_has_data(sections, "*SOIL") else 0,
         "IC": 1 if rotation.index == 1 else 0,
-        "MP": rotation.index,
+        # Like every other pointer here, and unlike before: a fallow
+        # season declares no planting, so its *PLANTING section carries no
+        # data line and the pointer has to be 0.
+        "MP": rotation.index if section_has_data(sections, "*PLANTING") else 0,
         "MI": rotation.index
         if policy_code_enabled(flags["IrrigationPolicyCode"])
         and section_has_data(sections, "*IRRIGATION")
