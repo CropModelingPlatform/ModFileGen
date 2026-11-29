@@ -725,15 +725,35 @@ and linked to an issue or pull request when one exists.
   and disagree, 2 name a weather file that is absent, 1 gives `sloc`
   twice for one layer with different values (`GHWA040001`), and 3 others.
 
-- [ ] An organic application needs a tillage policy to be **exported**.
-  `writeBlockResidues` begins its query `SoilTillageOperations INNER JOIN
-  CropManagement`, because the dictionary's rule for `DEPRES` reads the
-  depth from a tillage pass. 304 treatments of the corpus apply residues
-  without tilling, so their applications now import and would export as
-  nothing -- a silent loss on the way back. Now that `DEPRES` is an
-  override the join has no reason to be inner: a `LEFT JOIN` with the
-  override as the depth would do, and the fallback only matters for a
-  management that has both.
+- [x] **`writeBlockResidues` no longer joins tillage into its spine.**
+  The query began `SoilTillageOperations INNER JOIN CropManagement`,
+  because the dictionary's rule for `DEPRES` reads the depth from a
+  tillage pass, and that did two wrong things at once. It made a tillage
+  policy *required*, so the 304 treatments of the corpus that apply
+  residues without tilling would have exported no residues at all; and
+  because the table holds one row per pass it **multiplied** the
+  applications -- two passes turned two applications into four lines,
+  each written twice with a different depth, so DSSAT would have
+  incorporated the organic matter twice. The fixture hid both by having
+  exactly one placeholder pass.
+
+  The spine is now `SimUnitList` to `CropManagement` to
+  `OrganicFOperations`, with the depth fallback as a correlated
+  subquery: it cannot multiply and yields NULL instead of dropping the
+  row. Which pass "DepthResLow of STNumber" means is ambiguous, so it
+  takes the first; the dependable route is the `DEPRES` operation
+  override, which the import always writes and which wins over it.
+  `ListResidues` is a `LEFT JOIN`, so an application whose
+  `TypeResidues` has no reference row is written with a blank `RCOD`
+  rather than vanishing. The fixture's successive run is unchanged at
+  0.019, 0.269, 0.018, 0.043, and `UFGA8401.CPX` still round-trips its
+  residue line.
+
+- [ ] `CropManagement` is joined to `SimUnitList` on `idMangt` alone, in
+  the residue **and** fertiliser writers, so a management with several
+  `SeasonOrder` rows multiplies its operations by the number of seasons.
+  Masked while a rotation's seasons were written separately; worth
+  settling now that the import produces real rotations.
 
 - [ ] The two stages still missing, and what each one blocks.
   **`applicability.py`** (stage 2): an experiment DSSAT can express and

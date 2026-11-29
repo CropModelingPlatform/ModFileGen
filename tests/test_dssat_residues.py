@@ -142,3 +142,74 @@ def test_the_incorporation_depth_can_be_overridden_per_application(connections):
     data = [line for line in block.splitlines()
             if line.strip() and not line.startswith(("*", "@"))]
     assert data[0].split()[8] == "15", data[0]
+
+
+def _till_policy(master, idsim="5.925_6.025_2001_FERT_MIN_ORG_2"):
+    return master.execute(
+        """SELECT CropManagement.SoilTillPolicyCode
+           FROM SimUnitList
+           JOIN CropManagement ON CropManagement.idMangt = SimUnitList.idMangt
+           WHERE SimUnitList.idsim = ?""",
+        (idsim,),
+    ).fetchone()[0]
+
+
+def _lines(block):
+    return [line for line in block.splitlines()
+            if line.strip() and not line.startswith(("*", "@"))]
+
+
+def test_a_second_tillage_pass_does_not_duplicate_an_application(connections):
+    """SoilTillageOperations holds one row per pass, so joining it into the
+    spine multiplied the applications: two passes turned two applications
+    into four lines, each written twice with a different depth, and DSSAT
+    would have incorporated the organic matter twice. The fixture hid it
+    by having exactly one placeholder pass."""
+    master, dictionary = connections
+    idsim = "5.925_6.025_2001_FERT_MIN_ORG_2"
+    master.execute(
+        "INSERT INTO SoilTillageOperations"
+        " (IdTillOp, SoilTillPolicyCode, STNumber, DSTill, DepthResUp,"
+        "  DepthResLow) VALUES ('extra', ?, 2, -10, 0, 25)",
+        (_till_policy(master),),
+    )
+    master.commit()
+
+    block = writeBlockResidues(
+        "dssat_x_residues", idsim, "dssat_x_exp_id", dictionary, master)
+
+    assert residue_rows(master, idsim) == 2
+    assert len(_lines(block)) == 2
+
+
+def test_residues_export_without_any_tillage_policy(connections):
+    """A tillage policy used to be required, so the 304 treatments of
+    dssat-csm-data that apply residues without tilling would have
+    exported no residues at all."""
+    master, dictionary = connections
+    idsim = "5.925_6.025_2001_FERT_MIN_ORG_2"
+    master.execute("DELETE FROM SoilTillageOperations")
+    master.commit()
+
+    block = writeBlockResidues(
+        "dssat_x_residues", idsim, "dssat_x_exp_id", dictionary, master)
+
+    lines = _lines(block)
+    assert len(lines) == 2
+    # No pass to take a depth from, so the surface rather than a nan.
+    assert "nan" not in block
+    assert [line.split()[8] for line in lines] == ["0", "0"]
+
+
+def test_an_application_with_no_reference_row_is_still_written(connections):
+    """ListResidues was an inner join, so an application whose
+    TypeResidues has no reference row vanished from the file."""
+    master, dictionary = connections
+    idsim = "5.925_6.025_2001_FERT_MIN_ORG_2"
+    master.execute("UPDATE OrganicFOperations SET TypeResidues = 'unknown'")
+    master.commit()
+
+    block = writeBlockResidues(
+        "dssat_x_residues", idsim, "dssat_x_exp_id", dictionary, master)
+
+    assert len(_lines(block)) == 2

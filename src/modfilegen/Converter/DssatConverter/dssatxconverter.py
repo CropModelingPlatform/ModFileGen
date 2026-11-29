@@ -1057,14 +1057,49 @@ def writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Co
     fileContent = ""
     dssat_queryRead = "Select Champ, Default_Value_Datamill, defaultValueOtherSource, IFNULL([defaultValueOtherSource],  [Default_Value_Datamill]) As dv From Variables Where ((model = 'dssat') And ([Table] = '%s'));"%(dssat_tableName)
     DT = pd.read_sql_query(dssat_queryRead, modelDictionary_Connection)
-    fetchAllQuery = """SELECT SimUnitList.idsim, SimUnitList.StartYear, CropManagement.sowingdate, ListResidues.idresidueDssat, 
-                OrganicFOperations.In_OnManure, OrganicFOperations.Qmanure, OrganicFOperations.Dferti, OrganicFOperations.NFerti, 
-                OrganicFOperations.PFerti, SoilTillageOperations.STNumber, SoilTillageOperations.DepthResLow, OrganicFOperations.OFNumber,
-                OrganicFOperations.idFertOrga 
-                FROM ((SoilTillageOperations INNER JOIN CropManagement ON SoilTillageOperations.SoilTillPolicyCode = CropManagement.SoilTillPolicyCode)
-                INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt) INNER JOIN (ListResidues INNER JOIN OrganicFOperations ON 
-                ListResidues.TypeResidues = OrganicFOperations.TypeResidues) ON CropManagement.OFertiPolicyCode = OrganicFOperations.OFertiPolicyCode
-                Where Idsim ='%s' Order by Ofnumber;"""%(idSim)
+    # One row per organic application, and nothing else may multiply them.
+    #
+    # The spine is SimUnitList -> CropManagement -> OrganicFOperations.
+    # SoilTillageOperations used to be joined into it, which did two
+    # wrong things at once. It made a tillage policy *required*, so the
+    # 304 treatments of dssat-csm-data that apply residues without
+    # tilling would have exported no residues at all; and because that
+    # table holds one row per pass, it multiplied the applications -- two
+    # passes turned two applications into four lines, each written twice
+    # with a different depth, so DSSAT would have incorporated the
+    # organic matter twice. The fixture hid it by having exactly one
+    # (placeholder) pass.
+    #
+    # The depth fallback it was there for is a correlated subquery now:
+    # it cannot multiply, and it yields NULL rather than dropping the
+    # row. Which pass the dictionary means by "DepthResLow of STNumber"
+    # is ambiguous, so this takes the first; the dependable route is the
+    # DEPRES operation override, which the import always writes and which
+    # wins over this.
+    #
+    # ListResidues is a LEFT JOIN: an application whose TypeResidues has
+    # no reference row is written with a blank RCOD, which the line
+    # builder already handles, instead of vanishing.
+    fetchAllQuery = """SELECT SimUnitList.idsim, SimUnitList.StartYear,
+                CropManagement.sowingdate, ListResidues.idresidueDssat,
+                OrganicFOperations.In_OnManure, OrganicFOperations.Qmanure,
+                OrganicFOperations.Dferti, OrganicFOperations.NFerti,
+                OrganicFOperations.PFerti, OrganicFOperations.OFNumber,
+                OrganicFOperations.idFertOrga,
+                (SELECT t.DepthResLow FROM SoilTillageOperations t
+                  WHERE t.SoilTillPolicyCode = CropManagement.SoilTillPolicyCode
+                  ORDER BY t.STNumber LIMIT 1) AS DepthResLow
+                FROM SimUnitList
+                INNER JOIN CropManagement
+                        ON CropManagement.idMangt = SimUnitList.idMangt
+                INNER JOIN OrganicFOperations
+                        ON OrganicFOperations.OFertiPolicyCode
+                         = CropManagement.OFertiPolicyCode
+                LEFT JOIN ListResidues
+                       ON ListResidues.TypeResidues
+                        = OrganicFOperations.TypeResidues
+                WHERE SimUnitList.idsim = '%s'
+                ORDER BY OrganicFOperations.OFNumber;"""%(idSim)
     dataTable = pd.read_sql_query(fetchAllQuery, master_input_connection)
     siteColumnsHeader = "@R RDATE  RCOD  RAMT  RESN  RESP  RESK  RINP  RDEP  RMET RENAME"
     fileContent += "\n"
@@ -1126,7 +1161,12 @@ def writeBlockResidues(dssat_tableName, idSim, dssat_tableId, modelDictionary_Co
         # application and only an override can carry back what the
         # imported file said.
         placement = str(dataTable["In_OnManure"].values[i]).strip().casefold()
-        depth = 0.0 if placement == "on" else dataTable["DepthResLow"].values[i]
+        tilled_depth = dataTable["DepthResLow"].values[i]
+        if placement == "on" or pd.isna(tilled_depth):
+            # On the surface, or no tillage pass to take a depth from.
+            depth = 0.0
+        else:
+            depth = tilled_depth
         fileContent += v_fmt_residues["RDEP"].format(
             float(operation_parameter(
                 parameter_resolver, operation, RESIDUE_TABLE, "DEPRES", depth,
