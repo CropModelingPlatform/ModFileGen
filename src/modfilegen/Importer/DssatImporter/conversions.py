@@ -22,6 +22,8 @@ __all__ = [
     "yyddd_to_date",
     "date_to_doy",
     "days_between",
+    "day_offset",
+    "RELATIVE_SWITCHES",
     "fine_earth_fraction",
     "from_fine_earth",
     "wind_from_km_per_day",
@@ -93,6 +95,73 @@ def days_between(sowing: str, operation: str) -> Optional[int]:
         date(operation_year, 1, 1).toordinal() + operation_doy
         - date(sowing_year, 1, 1).toordinal() - sowing_doy
     )
+
+
+#: The ``*SIMULATION CONTROLS`` management switches that may read ``'D'``,
+#: and the column whose dates each one then governs. ``PLANT`` is absent on
+#: purpose: ``IPLTI`` has no ``'D'`` branch in DSSAT and the corpus writes
+#: only ``'A'`` or ``'R'`` for it. ``RESID`` is listed because ``IRESI``
+#: does take ``'D'`` (``OM_Place.for:345``), although residues are not
+#: mapped yet.
+RELATIVE_SWITCHES = {
+    "IRRIG": "IDATE",
+    "FERTI": "FDATE",
+    "RESID": "RESDAY",
+    "HARVS": "HDATE",
+}
+
+
+def day_offset(sowing: Optional[str], raw: Optional[str],
+               relative: bool, switch: str = "") -> Optional[int]:
+    """Days from sowing to an operation, however DSSAT wrote the date.
+
+    DSSAT writes an operation's date one of two ways, and the management
+    switch of ``*SIMULATION CONTROLS`` says which. With ``'R'`` the field
+    is a ``yyddd`` date. With ``'D'`` it is a count of days after
+    planting, and DSSAT does not treat it as a date at all:
+    ``IPMAN.for:120`` skips the ``Y4K_DOY`` conversion for ``IIRRI ==
+    'D'``, ``Fert_Place.for:256`` skips the rotation year shift for
+    ``IFERI == 'D'``, and ``OM_Place.for:396`` compares the number
+    against ``DAP``. ``0`` is the planting day itself
+    (``OM_Place.for:347``).
+
+    So for ``'D'`` the conversion is the identity: ``DIrrigation``,
+    ``Dferti``, ``DSTill`` and ``DHarvest`` are already days from sowing,
+    which is the same thing DSSAT's ``DAP`` counts. Only ``'R'`` needs
+    arithmetic.
+
+    This exists because the two were not told apart. ``days_between``
+    returns ``None`` for a field it cannot read as a date, so a ``'D'``
+    file either lost its dates in silence or, where the column is NOT
+    NULL, reached SQLite and raised an ``IntegrityError`` out of the
+    import. Here an unreadable value raises instead, naming the switch.
+    """
+    if raw is None or str(raw).strip() == "":
+        return None
+    if not relative:
+        return days_between(sowing, raw)
+    text = str(raw).strip()
+    try:
+        offset = int(text)
+    except ValueError:
+        raise ValueError(
+            f"{switch or 'the management switch'} is 'D', so the date"
+            f" {text!r} should be a count of days after planting"
+        ) from None
+    if offset < 0:
+        # DSSAT discards the record: IPMAN.for:126 jumps back to the read
+        # without keeping it, so the operation does not happen. Storing
+        # the offset would make it happen before sowing instead, and
+        # dropping the row silently would lose an application the file
+        # wrote down. No row of the corpus takes this branch, so it is
+        # refused rather than guessed at.
+        raise ValueError(
+            f"{switch or 'the management switch'} is 'D' and the date is"
+            f" {text!r}; DSSAT discards an operation with a negative day"
+            " after planting (IPMAN.for:126) and MasterInput has no way"
+            " to say that an operation does not happen"
+        )
+    return offset
 
 
 def fine_earth_fraction(coarse_fragments: Optional[float]) -> float:

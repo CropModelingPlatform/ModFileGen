@@ -853,7 +853,9 @@ class _Mapper:
                              Coverage.DROPPED,
                              "an automatic-irrigation setting;"
                              " dssat_x_irrigation_water is not overridable yet")
-            self._irrigation_operations(irrigation, code, order)
+            self._irrigation_operations(
+                irrigation, code, order,
+                self._dates_are_relative(treatment, "IRRIG"))
 
         fertiliser = self.x.level_for(treatment, "MF")
         codes["InoFertiPolicyCode"] = "0"
@@ -868,9 +870,11 @@ class _Mapper:
                 "InorgFertiPolicyCode": code,
                 "NumInorganicFerti": len(applications),
             }, ("InorgFertiPolicyCode",))
+            relative = self._dates_are_relative(treatment, "FERTI")
             for number, application in enumerate(applications, start=1):
                 self._fertiliser_operation(
                     application, code, fertiliser.number, number, order,
+                    relative,
                 )
 
         tillage = self.x.level_for(treatment, "MT")
@@ -889,6 +893,19 @@ class _Mapper:
 
         codes["OFertiPolicyCode"] = "0"
         return codes
+
+    def _dates_are_relative(self, treatment: ex.Treatment,
+                            switch: str) -> bool:
+        """Whether this treatment dates a family of operations as DAP.
+
+        The management switches of ``*SIMULATION CONTROLS`` are per
+        treatment, not per experiment: ``ETMK0801.TFX`` writes ``FERTI D``
+        under both of its SM levels, and a file may well mix them.
+        """
+        controls = self.x.level_for(treatment, "SM")
+        if controls is None:
+            return False
+        return (controls.get(switch) or "").strip().upper() == "D"
 
     def _tillage_operation(self, level: ex.Level, code: str,
                            policy_level: int, number: int,
@@ -919,12 +936,12 @@ class _Mapper:
             )
 
     def _irrigation_operations(self, level: ex.Level, code: str,
-                               order: int = 1) -> None:
+                               order: int = 1,
+                               relative: bool = False) -> None:
         for number, row in enumerate(level.rows, start=1):
-            offset = (
-                cv.days_between(self.sowing_date, row.get("IDATE"))
-                if self.sowing_date and row.get("IDATE") else None
-            )
+            offset = cv.day_offset(
+                self.sowing_date, row.get("IDATE"), relative, "IRRIG",
+            ) if relative or self.sowing_date else None
             operation_id = identity.operation(
                 self.x.code, "MI", level.number, number, order,
             )
@@ -945,11 +962,11 @@ class _Mapper:
 
     def _fertiliser_operation(self, level: ex.Level, code: str,
                               policy_level: int, number: int,
-                              order: int = 1) -> None:
-        offset = (
-            cv.days_between(self.sowing_date, level.get("FDATE"))
-            if self.sowing_date and level.get("FDATE") else None
-        )
+                              order: int = 1,
+                              relative: bool = False) -> None:
+        offset = cv.day_offset(
+            self.sowing_date, level.get("FDATE"), relative, "FERTI",
+        ) if relative or self.sowing_date else None
         operation_id = identity.operation(
             self.x.code, "MF", policy_level, number, order,
         )
@@ -977,7 +994,8 @@ class _Mapper:
             self.declare("*FERTILIZERS (INORGANIC)", column, Coverage.DROPPED,
                          "InorganicFOperations holds N, P and K only")
 
-    def harvest_days(self, harvest: Optional[ex.Level]) -> int:
+    def harvest_days(self, harvest: Optional[ex.Level],
+                     relative: bool = False) -> int:
         """How long the season lasts, in days from sowing.
 
         From ``HDATE`` when the experiment declares a harvest, as the
@@ -1007,13 +1025,22 @@ class _Mapper:
                              Coverage.NOT_APPLICABLE)
                 return DEFAULT_HARVEST_DAYS
             self.mapped("*HARVEST DETAILS", "HDATE")
+            if relative:
+                # Nothing to count days after: HARVS 'D' dates the harvest
+                # from a planting this season does not have.
+                raise ValueError(
+                    f"{self.x.code} has HARVS 'D', which dates the harvest"
+                    f" {date_value!r} days after planting, in a season that"
+                    " declares no planting; DHarvest would have nothing to"
+                    " count from"
+                )
             return cv.date_to_doy(date_value)
         date_value = harvest.get("HDATE")
         if date_value is None:
             self.declare("*HARVEST DETAILS", "HDATE",
                          Coverage.NOT_APPLICABLE)
             return DEFAULT_HARVEST_DAYS
-        days = cv.days_between(self.sowing_date, date_value)
+        days = cv.day_offset(self.sowing_date, date_value, relative, "HARVS")
         if days is None:
             return DEFAULT_HARVEST_DAYS
         # Counted between dates, not between days of year with a 365-day
@@ -1225,7 +1252,8 @@ class _Mapper:
         harvest = self.x.level_for(treatment, "MH")
         if harvest is not None:
             self.structural("*HARVEST DETAILS", "HNAME")
-        harvest_days = self.harvest_days(harvest)
+        harvest_days = self.harvest_days(
+            harvest, self._dates_are_relative(treatment, "HARVS"))
         codes = self.policies(treatment, management_id, order)
         self.add("CropManagement", {
             "idMangt": management_id,

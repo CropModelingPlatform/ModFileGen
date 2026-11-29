@@ -576,14 +576,40 @@ and linked to an issue or pull request when one exists.
   which is still the clearest gap: the import accepts it and DSSAT dies
   at run time on a genotype it cannot find.
 
-- [ ] An X file whose dates are **relative** is refused rather than read.
-  When `PLANT`, `IRRIG` or `FERTI` is `D` in the simulation controls,
-  DSSAT writes the dates as days after planting and not as `yyddd`, so
-  `yyddd_to_date` raises on `'0'`, `'30'`, `'60'`. 141 of the 300 X files
-  fail to map for this reason. The fix is contained -- read the three
-  switches and treat the dates as offsets when they say `D` -- and it
-  roughly doubles the corpus the import covers. Nothing is written
-  wrongly meanwhile: the import stops.
+- [x] **A date written as days after planting is read as one.** When a
+  management switch of `*SIMULATION CONTROLS` reads `D`, DSSAT writes the
+  operation's date as a count of days after planting and does not treat
+  it as a date at all: `IPMAN.for:120` skips `Y4K_DOY` for `IIRRI == 'D'`,
+  `Fert_Place.for:256` skips the rotation year shift for `IFERI == 'D'`,
+  and `OM_Place.for:396` compares the number against `DAP`, with `0` the
+  planting day. MasterInput already stores `DIrrigation`, `Dferti` and
+  `DHarvest` as days from sowing, so for `D` the conversion is the
+  identity and only `R` needs arithmetic -- which `cv.day_offset()` now
+  decides, per treatment, since the switches are per SM level.
+
+  What it was doing instead: `days_between` returns `None` for a field it
+  cannot read as a date, so `'0'` and `'30'` became no date at all. The
+  irrigation then hit the NOT NULL on `DIrrigation` and raised a bare
+  `sqlite3.IntegrityError` out of the import; the fertiliser, nullable,
+  lost its date in silence; and `harvest_days` fell back on
+  `DEFAULT_HARVEST_DAYS`, so `TRKO1501` was harvested at 200 days rather
+  than the 136 its file gives -- 64 days early. The coverage rule had
+  been catching that last one all along, but reported it as
+  "*HARVEST DETAILS* read columns it never declared", because the
+  fallback returned before `self.mapped("HDATE")`.
+
+  17 of the 300 X files carry a `D`: 5 move from refused to importable
+  (`TRKO1501`, `TRKO1601`, `UHKL1601`, `UHKL1701`, `UHKL1801`), and 12
+  were mapping with a lost or NULL date and now carry the right offset.
+  **The TODO this replaces claimed 141 files and was wrong**: `PLANT`
+  never takes `D` -- `IPLTI` has no such branch and the corpus writes only
+  `A` or `R` for it -- and relative dates were not among the mapping
+  failures at all. The corpus maps 171 of 238 applicable experiments; the
+  67 that do not are, in order: 32 reading a column no level declares
+  (mostly `*RESIDUES AND ORGANIC FERTILIZER`), 16 whose station measures a
+  day twice with different values, 10 producing `InitialConditions`
+  twice, 2 a soil parameter twice with different values, 2 naming a soil
+  profile no `.SOL` holds, 1 naming a station with no file.
 
 - [ ] The two stages still missing, and what each one blocks.
   **`applicability.py`** (stage 2): an experiment DSSAT can express and

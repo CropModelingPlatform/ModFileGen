@@ -477,3 +477,107 @@ def test_the_soil_and_weather_default_to_the_dssat_layout():
     assert import_command._companion(None, x_file, "Soil").name == "Soil"
     assert import_command._companion("/elsewhere", x_file, "Soil") == \
         Path("/elsewhere")
+
+
+# --- a date written as days after planting ---------------------------------
+
+
+def test_a_relative_date_is_already_the_offset():
+    """With the switch at 'D' the field is a DAP, which is what MasterInput
+    stores, so the conversion is the identity. IPMAN.for:120 skips Y4K_DOY
+    for IIRRI == 'D', and OM_Place.for:347 makes 0 the planting day."""
+    assert cv.day_offset("08215", "0", True, "FERTI") == 0
+    assert cv.day_offset("08215", "30", True, "FERTI") == 30
+    # With 'R' the same field is a yyddd date and needs the arithmetic.
+    assert cv.day_offset("08215", "08245", False, "FERTI") == 30
+    assert cv.day_offset("08215", None, True, "FERTI") is None
+
+
+def test_a_relative_date_that_is_not_a_count_is_refused():
+    with pytest.raises(ValueError, match="should be a count of days"):
+        cv.day_offset("08215", "early", True, "FERTI")
+
+
+def test_a_negative_relative_date_is_refused_rather_than_stored():
+    """DSSAT discards the record (IPMAN.for:126 jumps back to the read), so
+    the operation does not happen -- which MasterInput cannot express. No
+    row of the corpus takes this branch."""
+    with pytest.raises(ValueError, match="negative day"):
+        cv.day_offset("08215", "-99", True, "IRRIG")
+
+
+@needs_corpus
+def test_a_relative_fertiliser_and_irrigation_date_survive_the_import(
+    masterinput_copy, modelsdictionary_db
+):
+    """UNSB0301.BGX writes FERTI D and IRRIG D, with FDATE 0 and IDATE 0, 4.
+
+    Before this, days_between could not read '0' as a date and returned
+    None: the fertiliser lost its date in silence, and the irrigation hit
+    the NOT NULL on DIrrigation and raised a bare sqlite3.IntegrityError
+    out of the import.
+    """
+    path = next(CORPUS.rglob("UNSB0301.BGX"))
+    experiment = xfile.read_x_file(path)
+    soils = {
+        code: solfile.find_profile(code, CORPUS / "Soil")
+        for code in {f.get("ID_SOIL") for f in experiment.fields_.values()
+                     if f.get("ID_SOIL")}
+    }
+    weather = {
+        station[:4].upper(): wthfile.read_station(station, CORPUS / "Weather")
+        for station in {f.get("WSTA") for f in experiment.fields_.values()
+                        if f.get("WSTA")}
+    }
+    master = sqlite3.connect(str(masterinput_copy))
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        oracle = DefaultOracle(ParameterResolver(dictionary, master))
+        change = mapping.map_experiment(experiment, oracle, soils, weather)
+    finally:
+        master.close()
+        dictionary.close()
+
+    fertiliser = [row.values["Dferti"]
+                  for row in change.rows_of("InorganicFOperations")]
+    irrigation = [row.values["DIrrigation"]
+                  for row in change.rows_of("IrrigationFOperations")]
+
+    assert fertiliser[:3] == [0, 0, 0]
+    assert irrigation[:3] == [0, 4, 8]
+    assert None not in fertiliser and None not in irrigation
+
+
+@needs_corpus
+def test_a_relative_harvest_date_is_not_the_two_hundred_day_default(
+    masterinput_copy, modelsdictionary_db
+):
+    """TRKO1501.SUX writes HARVS D and HDATE 136, sown 15125. days_between
+    could not read '136', so DHarvest fell back on DEFAULT_HARVEST_DAYS and
+    the season was harvested 64 days early."""
+    path = next(CORPUS.rglob("TRKO1501.SUX"))
+    experiment = xfile.read_x_file(path)
+    soils = {
+        code: solfile.find_profile(code, CORPUS / "Soil")
+        for code in {f.get("ID_SOIL") for f in experiment.fields_.values()
+                     if f.get("ID_SOIL")}
+    }
+    weather = {
+        station[:4].upper(): wthfile.read_station(station, CORPUS / "Weather")
+        for station in {f.get("WSTA") for f in experiment.fields_.values()
+                        if f.get("WSTA")}
+    }
+    master = sqlite3.connect(str(masterinput_copy))
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        oracle = DefaultOracle(ParameterResolver(dictionary, master))
+        change = mapping.map_experiment(experiment, oracle, soils, weather)
+    finally:
+        master.close()
+        dictionary.close()
+
+    season = change.rows_of("CropManagement")[0].values
+
+    assert season["sowingdate"] == 125
+    assert season["DHarvest"] == 136
+    assert season["DHarvest"] != mapping.DEFAULT_HARVEST_DAYS
