@@ -60,9 +60,10 @@ def variant(base: str, index: int) -> str:
     the conversions need that context: an initial water content is a
     percentage of available water, which needs the soil's ``SLLL`` and
     ``SDUL``, and an operation's date is an offset from the season's
-    sowing. ``GLOB1632.LTX`` points sixteen treatments at ``IC 1`` over
-    nine different profiles; ``EBPL8501.MZX`` gives residue level ``MR 1``
-    to a maize sown 84361 and to a fallow sown not at all.
+    sowing. In ``GLOB1632.LTX``, 34 of 36 treatments point at ``IC 1``
+    and their fields stand on 8 different profiles, so that one level has
+    8 conversions; ``EBPL8501.MZX`` gives residue level ``MR 1`` to a
+    maize sown 84361 and to a fallow sown not at all.
 
     So the number of entities is **the number of distinct conversions**,
     not the number of treatments and not the cross product with the

@@ -688,3 +688,35 @@ def test_the_incorporation_depth_is_kept_as_an_operation_override(
     assert stored["DEPRES"] == "15"
     assert "RINP" not in stored
     assert "RESK" not in stored                    # -99, the default
+
+
+@needs_corpus
+def test_a_level_several_soils_share_becomes_one_set_per_conversion(
+    masterinput_copy, modelsdictionary_db
+):
+    """GLOB1632.LTX, counted from the file: 36 treatments, 34 pointing at
+    IC 1 and 2 at IC 2, their 9 fields naming 8 distinct profiles. The
+    (IC, soil) pairs that actually occur are 9, so 9 sets -- not 36, not
+    the 8 x 3 cross product, and nothing at all for IC 3, which the file
+    defines and no treatment uses."""
+    path = next(CORPUS.rglob("GLOB1632.LTX"))
+    experiment = xfile.read_x_file(path)
+
+    assert len(experiment.treatments) == 36
+    assert sorted(experiment.initial_conditions) == [1, 2, 3]
+    pointed = {t.points_at("IC") for t in experiment.treatments}
+    assert pointed == {1, 2}
+    pairs = {
+        (t.points_at("IC"),
+         experiment.fields_[t.points_at("FL")].get("ID_SOIL"))
+        for t in experiment.treatments
+    }
+    assert len(pairs) == 9
+
+    change = _map(path, masterinput_copy, modelsdictionary_db)
+    sets = [row.values["idIni"] for row in change.rows_of("InitialConditions")]
+
+    assert len(sets) == len(pairs)
+    # The first conversion keeps the plain name; only the rest are suffixed.
+    assert "GLOB1632LT_IC1" in sets and "GLOB1632LT_IC2" in sets
+    assert "GLOB1632LT_IC3" not in sets

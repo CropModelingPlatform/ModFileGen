@@ -701,10 +701,13 @@ and linked to an issue or pull request when one exists.
   treatment pointed at it. `_Mapper.named()` keeps, per base id, the
   distinct conversions seen so far: the first keeps the plain name and a
   `v2`, `v3` suffix appears only where the values really differ, so the
-  count of entities is the count of distinct conversions. `GLOB1632.LTX`
-  points 36 treatments at `IC 1` over 8 profiles and gets 8 variants,
-  because the water contents genuinely differ per soil; `BRPI0202` still
-  gets its 2 sets, unchanged. Putting the soil in every key instead --
+  count of entities is the count of distinct conversions. In `GLOB1632.LTX`,
+  34 of 36 treatments point at `IC 1` and 2 at `IC 2`, their 9 fields
+  name 8 distinct profiles, and the pairs that occur are 8 of `IC 1`
+  and 1 of `IC 2`: 9 sets, each with its own water contents, since those
+  are percentages of the profile's available water. Its `IC 3` is
+  defined and referenced by nothing, so it becomes no set.  `BRPI0202`
+  still gets its 2 sets, unchanged. Putting the soil in every key instead --
   which was tried first -- would have created a set per soil whether or
   not the values differed.
 

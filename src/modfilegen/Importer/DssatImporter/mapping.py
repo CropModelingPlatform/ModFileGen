@@ -388,11 +388,16 @@ class _Mapper:
         first distinct conversion keeps the plain name and a ``v2``, ``v3``
         suffix appears only where the values really differ.
 
-        So nine treatments standing on nine soils but converting ``IC 1``
-        identically still share one set, while ``GLOB1632.LTX``, whose
-        nine profiles give nine different water contents, gets nine.
-        Stuffing the soil into every key instead would have created nine
-        sets whether or not they differed.
+        So treatments standing on different soils but converting ``IC 1``
+        identically still share one set. ``GLOB1632.LTX`` gets 9 sets for
+        a reason that is in its data: 34 of its 36 treatments point at
+        ``IC 1`` and 2 at ``IC 2``, their 9 fields name 8 distinct
+        profiles, and the pairs that actually occur are 8 of ``IC 1``
+        and 1 of ``IC 2`` -- each with its own water contents, since
+        those are percentages of the profile's available water. Its
+        ``IC 3`` is defined and referenced by nothing, so it becomes no
+        set at all. Stuffing the soil into every key instead would have
+        created a set per soil whether or not the values differed.
         """
         seen = self.conversions.setdefault(base, [])
         for index, known in enumerate(seen, start=1):
