@@ -1,5 +1,14 @@
 # Handover: the `cross-platform` branch
 
+> **Current import policy (2026-11-29):** `import_experiment` and
+> `agriscale import` replace the destination's experiment data and previous
+> outputs with the selected experiment only. Cleanup and insertion are atomic;
+> dry runs and failed imports preserve previous data. `Models` and `SoilTypes`
+> reference catalogues are retained. Earlier descriptions of accumulating
+> experiments and shared-row conflict checks below describe the former policy;
+> low-level `repository.write` retains merge support for explicit callers.
+
+
 For whoever picks this up next, human or agent. `TODO.md` is the live task
 list; this file is the context that `TODO.md` does not carry — why things
 are the way they are, what is already settled, and what will bite you.

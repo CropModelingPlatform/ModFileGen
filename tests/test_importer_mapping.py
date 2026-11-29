@@ -720,3 +720,62 @@ def test_a_level_several_soils_share_becomes_one_set_per_conversion(
     # The first conversion keeps the plain name; only the rest are suffixed.
     assert "GLOB1632LT_IC1" in sets and "GLOB1632LT_IC2" in sets
     assert "GLOB1632LT_IC3" not in sets
+
+
+@needs_corpus
+def test_import_replaces_the_whole_experiment(masterinput_copy, modelsdictionary_db):
+    with sqlite3.connect(masterinput_copy) as connection, sqlite3.connect(modelsdictionary_db) as dictionary:
+        connection.execute('CREATE TABLE SummaryOutput (old_value TEXT)')
+        connection.execute("INSERT INTO SummaryOutput VALUES ('old')")
+        connection.execute('CREATE TABLE DssatDailyOutput (old_value TEXT)')
+        connection.execute("INSERT INTO DssatDailyOutput VALUES ('old')")
+        connection.commit()
+        models = connection.execute('SELECT * FROM Models').fetchall()
+        change, *_ = import_command.import_experiment(
+            X_FILE, connection, dictionary, CORPUS / 'Soil', CORPUS / 'Weather',
+        )
+        # No fixture rows survive, including operations and old overrides.
+        for table in repository.EXPERIMENT_TABLES:
+            exists = connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND lower(name)=?", (table,),
+            ).fetchone()
+            if exists:
+                expected = sum(row.table.lower() == table for row in change.all_rows())
+                assert connection.execute(f'SELECT count(*) FROM "{exists[0]}"').fetchone()[0] == expected, table
+        assert connection.execute('SELECT * FROM DssatDailyOutput').fetchall() == []
+        assert connection.execute('SELECT * FROM Models').fetchall() == models
+        # Re-import requires no flag and removes rows added since the last import.
+        connection.execute("INSERT INTO SummaryOutput VALUES ('stale')")
+        connection.commit()
+        import_command.import_experiment(
+            X_FILE, connection, dictionary, CORPUS / 'Soil', CORPUS / 'Weather',
+        )
+        assert connection.execute('SELECT count(*) FROM SummaryOutput').fetchone()[0] == 0
+
+
+@needs_corpus
+def test_replacement_rolls_back_the_cleanup_on_write_failure(masterinput_copy, mapped):
+    change, _ = mapped
+    with sqlite3.connect(masterinput_copy) as connection:
+        before = list(connection.iterdump())
+        connection.execute("""CREATE TEMP TRIGGER fail_import BEFORE INSERT ON GeneralInformation
+                            BEGIN SELECT RAISE(ABORT, 'test import failure'); END""")
+        with pytest.raises(sqlite3.IntegrityError, match='test import failure'):
+            repository.write(change, connection, clear_existing=True)
+        assert list(connection.iterdump()) == before
+
+
+def test_replacement_with_valid_foreign_keys():
+    from modfilegen.Importer.changeset import ChangeSetBuilder
+    builder = ChangeSetBuilder("new")
+    builder.add_row("GeneralInformation", {"idExperiment": "new"}, key=("idExperiment",))
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("CREATE TABLE GeneralInformation (idExperiment TEXT PRIMARY KEY)")
+        connection.execute("CREATE TABLE DssatDailyOutput (experiment TEXT REFERENCES GeneralInformation)")
+        connection.execute("INSERT INTO GeneralInformation VALUES ('old')")
+        connection.execute("INSERT INTO DssatDailyOutput VALUES ('old')")
+        connection.commit()
+        repository.write(builder.build(), connection, clear_existing=True)
+        assert connection.execute("SELECT * FROM GeneralInformation").fetchall() == [("new",)]
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

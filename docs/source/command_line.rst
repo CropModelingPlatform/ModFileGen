@@ -258,31 +258,21 @@ there and the file and line it came from::
 So when a regenerated run differs from the original, the question "which
 number, from which line, through which rule" has a mechanical answer.
 
-What it refuses
-~~~~~~~~~~~~~~~
+Replacing the destination experiment
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Nothing is written unless everything can be, and two refusals are worth
-knowing because both are deliberate:
+An import replaces the destination's experiment data with the selected
+experiment only. Existing simulations, crop managements, policies and
+operations, soils and layers, weather and coordinates, initial conditions,
+cultivar and residue lookups, parameter overrides and previous outputs
+(including ``SummaryOutput`` and model daily outputs) are cleared.
+Reference catalogues ``Models`` and ``SoilTypes`` and the database schema
+are retained. The ModelsDictionary database is not modified.
 
-* **an experiment already imported.** Ids are deterministic, so a
-  re-import lands on the same rows -- which would destroy whatever was
-  edited by hand since. ``--replace`` is the explicit way through.
-* **a shared soil or station that disagrees.** A soil profile and a
-  weather station are shared between experiments on purpose, since a DSSAT
-  soil id is already namespaced by institute and site. If one is already
-  present with different values, another experiment depends on it, so the
-  import stops and names the columns that differ.
-
-``--dry-run`` reads, maps and reports without writing, which is the safe
-way to see what an experiment would become.
-
-.. note::
-
-   The comparison the import exists for is not built yet: nothing checks
-   that an imported experiment regenerates the file it came from. Until it
-   is, ``agriscale import`` is useful for reading an experiment into the
-   database and for the provenance it reports, and its output should be
-   read rather than trusted.
+Parsing and mapping complete before any cleanup. Cleanup and insertion use
+one transaction: a failed write restores the previous data. A repeated
+import needs no ``--replace``; that option remains accepted for compatibility.
+``--dry-run`` reads, maps and reports without clearing or writing anything.
 
 The whole loop, in one command
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

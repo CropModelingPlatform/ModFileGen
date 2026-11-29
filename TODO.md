@@ -10,7 +10,19 @@ and linked to an issue or pull request when one exists.
 - [ ] Verify the STICS v11 `q0` computed strategy in standard and successive
   notebook runs, including multi-worker runs.
 
+- [x] Make `agriscale import` replace all previous experiment inputs and
+  outputs atomically, including management operations, soils/layers, weather,
+  initial conditions, overrides and simulation lists. Preserve reference
+  catalogues and leave dry runs or failed writes unchanged.
+
 ## Next
+
+- [ ] Correct the MasterInput schema foreign key from
+  `InitialConditionsParameterOverrides.idIni` to `InitialConditions.idIni`:
+  SQLite reports a foreign-key mismatch when enforcement is enabled.
+
+- [ ] Support DSSAT mowing schedules (`.MOW`) through import and export,
+  and validate `Alfalfa/AGZG1219.ALX` end to end.
 
 - [ ] Build an **import** level, so that a real model experiment can be
   round-tripped: model files → run → `MasterInput` → export → run → compare

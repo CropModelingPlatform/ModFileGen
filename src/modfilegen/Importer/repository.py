@@ -31,6 +31,32 @@ class Conflict(ValueError):
     """
 
 
+# Experiment data, including dependent lookups populated by the import.
+# Models and SoilTypes are reference catalogues and keep their contents.
+EXPERIMENT_TABLES = frozenset(name.lower() for name in (
+    "GeneralInformation", "SimUnitList", "CropManagement",
+    "CropManagementParameterOverrides", "InitialConditions",
+    "InitialConditionsLayers", "InitialConditionsParameterOverrides",
+    "InorganicFOperations", "InorganicFertilizationPolicy",
+    "IrrigationFOperations", "IrrigationPolicy", "OrganicFOperations",
+    "OrganicFertilizationPolicy", "SoilTillageOperations", "SoilTillPolicy",
+    "OperationParameterOverrides", "Coordinates", "Coordinate_years",
+    "RAclimateD", "PointParameterOverrides", "Soil", "SoilLayers",
+    "SoilParameterOverrides", "ListCultivars", "ListCultOption",
+    "ListResidues", "RunoffTypes", "SimulationOptions", "dailyobs",
+    "SummaryOutput", "SticsProfile", "OutputSynt",
+))
+
+
+def _clear_experiment(connection):
+    tables = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    ).fetchall()
+    for (name,) in tables:
+        if name.lower() in EXPERIMENT_TABLES or name.lower().endswith("dailyoutput"):
+            connection.execute(f"DELETE FROM {_quote(name)}")
+
+
 def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
@@ -101,8 +127,13 @@ def already_imported(connection, experiment: str) -> bool:
 def write(
     change: ChangeSet, connection: sqlite3.Connection,
     replace: bool = False,
+    clear_existing: bool = False,
 ) -> Dict[str, int]:
     """Write ``change`` in one transaction. Returns rows written per table.
+
+    ``clear_existing`` replaces all experiment inputs and outputs atomically;
+    this is the policy used by ``import_experiment``. The conflict rules
+    below apply only to low-level callers retaining the merge policy.
 
     ``replace`` is the explicit way past the two refusals: an experiment
     already imported, and a shared row that disagrees. Without it, nothing
@@ -111,7 +142,7 @@ def write(
     re-import that overwrote would destroy whatever was edited by hand
     since.
     """
-    if already_imported(connection, change.experiment) and not replace:
+    if not clear_existing and already_imported(connection, change.experiment) and not replace:
         raise Conflict(
             f"{change.experiment} is already in this database. Pass"
             " --replace to import it again, which overwrites whatever has"
@@ -127,6 +158,19 @@ def write(
             + ". It predates a migration the import needs; apply the files"
             " in migrations/ and try again."
         )
+
+    if clear_existing:
+        written: Dict[str, int] = {}
+        with connection:
+            if not connection.in_transaction:
+                connection.execute("BEGIN")
+            # Validate references at commit, after all replacement rows exist.
+            connection.execute("PRAGMA defer_foreign_keys = ON")
+            _clear_experiment(connection)
+            for row in change.all_rows():
+                _insert(connection, row)
+                written[row.table] = written.get(row.table, 0) + 1
+        return written
 
     conflicts: List[str] = []
     plan: List[Tuple[Row, bool]] = []     # (row, it already exists)

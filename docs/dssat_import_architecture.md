@@ -1,5 +1,14 @@
 # `DssatImport`: functional and software architecture
 
+> **Current import policy (2026-11-29):** `import_experiment` and
+> `agriscale import` replace the destination's experiment data and previous
+> outputs with the selected experiment only. Cleanup and insertion are atomic;
+> dry runs and failed imports preserve previous data. `Models` and `SoilTypes`
+> reference catalogues are retained. Earlier descriptions of accumulating
+> experiments and shared-row conflict checks below describe the former policy;
+> low-level `repository.write` retains merge support for explicit callers.
+
+
 **Status.** Written: stages 1, 3 and 4 of section 2, and `agriscale
 import`. The readers take the whole of `dssat-csm-data` -- 300 X files and
 1818 treatments, 3828 soil profiles over 36 137 layers, 582 783 daily

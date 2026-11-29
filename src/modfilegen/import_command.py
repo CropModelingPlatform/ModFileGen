@@ -53,8 +53,7 @@ def add_arguments(parser):
     )
     parser.add_argument(
         "--replace", action="store_true",
-        help="overwrite an experiment already imported, and any shared soil"
-             " or station that disagrees",
+        help="compatibility option; imports now always replace experiment data",
     )
     parser.add_argument(
         "--ledger", help="write the provenance of every value here, as JSONL"
@@ -89,6 +88,9 @@ def import_experiment(
 ):
     """Read, map and write one experiment. Returns the change set.
 
+    Existing experiment data and outputs are replaced atomically. Parsing
+    or mapping failures and dry runs leave the destination unchanged.
+
     The soils and stations are read by **key**, not by path: ``*FIELDS``
     names a profile and a station, and both are looked up across the files
     of their directory, because both are shared between experiments.
@@ -119,7 +121,8 @@ def import_experiment(
             timespec="seconds",
         )
     written = (
-        repository.write(change, master_input, replace) if write else {}
+        repository.write(change, master_input, replace, clear_existing=True)
+        if write else {}
     )
     return change, experiment, weather, written
 
@@ -135,6 +138,8 @@ def _report(change, experiment, weather, written, stream) -> None:
 
     print(f"{experiment.code}  {experiment.title or ''}", file=stream)
     print(f"  from {experiment.source_file}", file=stream)
+    if written:
+        print("  replaced previous experiment data and outputs", file=stream)
     if experiment.declared_code_disagrees:
         print(
             f"  note: the file declares {experiment.declared_code}, which is"
