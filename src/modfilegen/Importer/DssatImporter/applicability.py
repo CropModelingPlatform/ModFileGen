@@ -186,11 +186,118 @@ def reject_an_environment_modification(experiment: ex.Experiment) -> None:
 #: its own and a planting record, so it is a season of the management like
 #: any other and the database must hold it. What it does not have is
 #: genotype files, which is the export's business and is handled there.
+#: The dated operation sections of a treatment, as ``(pointer, column)``.
+#: A level's own row and its sub-rows are both read, because
+#: ``*FERTILIZERS``, ``*RESIDUES`` and ``*TILLAGE`` are lists.
+DATED_OPERATIONS: Tuple[Tuple[str, str], ...] = (
+    ("MT", "TDATE"), ("MI", "IDATE"), ("MF", "FDATE"), ("MR", "RDATE"),
+)
+
+
+def _ordinal(raw) -> int:
+    """A ``yyddd`` field as a day number, for comparing two of them."""
+    from datetime import date
+
+    year, doy = cv.yyddd_to_date(str(raw))
+    return date(year, 1, 1).toordinal() + doy - 1
+
+
+def _first_operation(experiment: ex.Experiment, component) -> int:
+    """The earliest dated operation of one rotation component, or its sowing."""
+    days = []
+    planting = experiment.level_for(component, "MP")
+    if planting is not None and planting.get("PDATE"):
+        try:
+            days.append(_ordinal(planting.get("PDATE")))
+        except ValueError:
+            pass
+    for pointer, column in DATED_OPERATIONS:
+        level = experiment.level_for(component, pointer)
+        if level is None:
+            continue
+        for row in (level,) + level.rows:
+            raw = row.get(column)
+            if not raw:
+                continue
+            try:
+                days.append(_ordinal(raw))
+            except ValueError:
+                continue
+    return min(days) if days else 0
+
+
+def _season_end(experiment: ex.Experiment, component) -> int:
+    """When a rotation component is taken off, from its own ``HDATE``."""
+    harvest = experiment.level_for(component, "MH")
+    if harvest is None or not harvest.get("HDATE"):
+        return 0
+    try:
+        return _ordinal(harvest.get("HDATE"))
+    except ValueError:
+        return 0
+
+
+def reject_an_operation_before_the_previous_season_ends(
+    experiment: ex.Experiment,
+) -> None:
+    """A season's operations must fall after the one before it is taken off.
+
+    A season **owns the operations that precede its own sowing**, so the
+    successive converter closes a season the day before the next
+    season's first operation rather than the day before its sowing: the
+    fixture's rotation irrigates ten days before the peanut goes in and
+    that irrigation belongs to the peanut. STICS v11 states the same
+    rule, and that the two agree is the invariant the whole comparison
+    between models rests on -- the same database must describe the same
+    calendar to both.
+
+    That rule has no room for a season whose first operation falls before
+    the previous season is harvested, because the season would have to
+    begin before the one before it ends. ``CHWC0012.SQX`` does exactly
+    that: its wheat is sown 11304 and its seedbed tillage is at 11298,
+    which is before the cotton of the season before is taken off on
+    11300. Nothing is wrong with the field operation -- a seedbed is
+    prepared while the previous crop still stands -- but a DSSAT sequence
+    runs its components strictly one after another, so the experiment
+    cannot be laid out as one.
+
+    Refused here rather than halfway through the export, so that nothing
+    is written to MasterInput that could not be run.
+    """
+    for number, components in experiment.rotations().items():
+        if len(components) < 2:
+            continue
+        for index in range(1, len(components)):
+            end = _season_end(experiment, components[index - 1])
+            start = _first_operation(experiment, components[index])
+            if not end or not start or start > end:
+                continue
+            raise NotImportable(
+                f"{experiment.code} treatment {number} season"
+                f" {components[index].season} has an operation on"
+                f" {_as_yyddd(start)}, before season"
+                f" {components[index - 1].season} is harvested on"
+                f" {_as_yyddd(end)}. A DSSAT sequence runs its components"
+                " one strictly after another, and a season owns the"
+                " operations that precede its own sowing, so there is no"
+                " season boundary that holds both -- the field operation"
+                " is fine, the layout as a sequence is not"
+            )
+
+
+def _as_yyddd(ordinal: int) -> str:
+    from datetime import date
+
+    value = date.fromordinal(ordinal)
+    return f"{value.year % 100:02d}{value.timetuple().tm_yday:03d}"
+
+
 RULES: Tuple[Callable[[ex.Experiment], None], ...] = (
     reject_a_start_before_its_initial_conditions,
     reject_an_unknown_crop,
     reject_a_chemical_application,
     reject_an_environment_modification,
+    reject_an_operation_before_the_previous_season_ends,
 )
 
 

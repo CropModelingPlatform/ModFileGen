@@ -749,11 +749,44 @@ and linked to an issue or pull request when one exists.
   0.019, 0.269, 0.018, 0.043, and `UFGA8401.CPX` still round-trips its
   residue line.
 
-- [ ] The only rotations in the corpus that apply residues are
-  `CHWC0012.SQX` and `CHWC0014.SQX`, 59 applications each, and neither
-  has been imported and run end to end yet. Worth doing, because it is
-  the one path that exercises the residue writer inside the successive
-  converter's per-season merge.
+- [x] **A rotation whose seasons overlap is declined by name.** A season
+  owns the operations that precede its own sowing, which is why the
+  successive converter closes a season the day before the next season's
+  first operation and not the day before its sowing -- the fixture's
+  rotation irrigates ten days before the peanut goes in and that
+  irrigation belongs to the peanut. STICS v11 states the same rule, and
+  that the two agree is the invariant the whole comparison between models
+  rests on: the same database must describe the same calendar to both.
+
+  That leaves no boundary for a season whose first operation falls before
+  the previous season is harvested, since it would have to begin before
+  the one before it ends. `CHWC0012.SQX` sows its wheat 11304 and
+  prepares its seedbed 11298, before the cotton of the season before is
+  taken off on 11300. The field operation is ordinary -- a seedbed is
+  prepared while the previous crop still stands -- and the layout as a
+  DSSAT sequence is not.
+
+  `reject_an_operation_before_the_previous_season_ends` refuses it at
+  stage 2, before anything is written, naming both seasons and both
+  dates. Five experiments of the corpus fall to it (`CHWC0012`,
+  `CHWC0014`, `QUKY1101` to `QUKY1103`); a sixth, `UFGA7804`, does the
+  same and was already refused for its start date. `MSKB8901` and
+  `MSKB8902` stay importable, their tillage reaching 13 and 3 days back
+  without ever passing a harvest. 233 of the 300 X files are importable,
+  down from 238 -- and the 5 lost were importing into a database that
+  could not run them.
+
+  Tried first and withdrawn: delimiting a season by its **harvest**
+  instead. `CHWC0012` then ran its 17 crop-seasons, and MSKB8901 and the
+  fixture came out unchanged to the digit -- but seven tests fell with
+  it, among them `test_successive_boundaries_ignore_dharvest` and
+  `test_both_models_read_the_same_calendar`. Buying one experiment by
+  breaking the cross-model calendar was the wrong trade.
+
+- [ ] No rotation in the corpus now exercises the residue writer inside
+  the successive converter's per-season merge: the only two that apply
+  residues are `CHWC0012` and `CHWC0014`, both refused above. The path
+  is therefore covered by unit tests and by no end-to-end run.
 
   (A previous entry here claimed that joining `CropManagement` to
   `SimUnitList` on `idMangt` alone multiplies a rotation's operations by

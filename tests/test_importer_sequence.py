@@ -295,10 +295,15 @@ def test_the_corpus_is_mostly_importable_and_the_rest_says_why():
 
     survey = applicability.survey(experiments)
 
-    assert len(survey["importable"]) == 238
+    assert len(survey["importable"]) == 233
     assert len(survey["reject_a_start_before_its_initial_conditions"]) == 42
     assert len(survey["reject_an_unknown_crop"]) == 7
     assert len(survey["reject_an_environment_modification"]) == 9
+    # Five sequences lay a season's first operation before the previous
+    # season's harvest: CHWC0012, CHWC0014 and QUKY1101 to 1103. A sixth,
+    # UFGA7804, does it too and is refused earlier for its start date.
+    assert len(survey[
+        "reject_an_operation_before_the_previous_season_ends"]) == 5
     assert len(survey["reject_a_chemical_application"]) == 4
     assert sum(len(codes) for codes in survey.values()) == 300
 
@@ -489,3 +494,58 @@ def _mapper_for(experiment):
     from modfilegen.Importer.DssatImporter.mapping import _Mapper
 
     return _Mapper(experiment, oracle=None)
+
+
+# --- a season that starts before the one before it ends --------------------
+
+
+@needs_corpus
+def test_an_operation_before_the_previous_harvest_is_declined_by_name():
+    """CHWC0012.SQX sows its wheat 11304 and prepares its seedbed 11298,
+    before the cotton of the season before is taken off on 11300.
+
+    A season owns the operations that precede its own sowing, which is why
+    the successive converter closes a season the day before the next
+    season's first operation -- and STICS v11 states the same rule, the
+    two agreeing being the invariant the comparison between models rests
+    on. That leaves no boundary for a season whose first operation falls
+    before the previous harvest: it would have to begin before the one
+    before it ends. The field operation is ordinary, the layout as a
+    sequence is not, and the experiment is declined before anything is
+    written rather than halfway through the export.
+    """
+    experiment = xfile.read_x_file(
+        next(CORPUS.rglob("CHWC0012.SQX"))
+    )
+
+    with pytest.raises(applicability.NotImportable) as refusal:
+        applicability.reject_an_operation_before_the_previous_season_ends(
+            experiment
+        )
+
+    message = str(refusal.value)
+    assert "season 3 has an operation on 11298" in message
+    assert "season 2 is harvested on 11303" in message
+
+
+@needs_corpus
+def test_a_rotation_whose_seasons_do_not_overlap_is_still_importable():
+    """The rule must not refuse MSKB8901, whose nine seasons till 13 and 3
+    days before each sowing without ever reaching back past a harvest."""
+    for name in ("MSKB8901.SQX", "MSKB8902.SQX"):
+        experiment = xfile.read_x_file(next(CORPUS.rglob(name)))
+        applicability.reject_an_operation_before_the_previous_season_ends(
+            experiment
+        )
+
+
+@needs_corpus
+def test_the_rule_only_looks_at_rotations():
+    """An ordinary X file gives each treatment one component, so there is
+    no previous season to reach back past."""
+    experiment = xfile.read_x_file(CORPUS / "Maize" / "BRPI0202.MZX")
+
+    assert all(len(c) == 1 for c in experiment.rotations().values())
+    applicability.reject_an_operation_before_the_previous_season_ends(
+        experiment
+    )
