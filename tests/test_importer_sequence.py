@@ -316,7 +316,7 @@ def test_a_real_rotation_imports(masterinput_copy, modelsdictionary_db):
         }
     }
     weather = {
-        station[:4].upper(): wthfile.read_station(station, CORPUS / "Weather")
+        wthfile.station_key(station): wthfile.read_station(station, CORPUS / "Weather")
         for station in {
             field.get("WSTA") for field in experiment.fields_.values()
             if field.get("WSTA")
@@ -433,7 +433,7 @@ def test_ten_of_the_eleven_sequence_experiments_import(tmp_path):
                 }
             }
             weather = {
-                station[:4].upper(): wthfile.read_station(
+                wthfile.station_key(station): wthfile.read_station(
                     station, CORPUS / "Weather"
                 )
                 for station in {

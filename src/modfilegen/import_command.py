@@ -106,8 +106,8 @@ def import_experiment(
         if code and code not in soils:
             soils[code] = solfile.find_profile(code, soil_directory)
         station = field.get("WSTA")
-        if station and station[:4].upper() not in weather:
-            weather[station[:4].upper()] = wthfile.read_station(
+        if station and wthfile.station_key(station) not in weather:
+            weather[wthfile.station_key(station)] = wthfile.read_station(
                 station, weather_directory,
             )
 

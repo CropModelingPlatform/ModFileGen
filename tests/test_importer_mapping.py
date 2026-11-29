@@ -164,7 +164,7 @@ def mapped(masterinput_copy, modelsdictionary_db):
         }
     }
     weather = {
-        station[:4].upper(): wthfile.read_station(station, CORPUS / "Weather")
+        wthfile.station_key(station): wthfile.read_station(station, CORPUS / "Weather")
         for station in {
             field.get("WSTA") for field in experiment.fields_.values()
             if field.get("WSTA")
@@ -525,7 +525,7 @@ def test_a_relative_fertiliser_and_irrigation_date_survive_the_import(
                      if f.get("ID_SOIL")}
     }
     weather = {
-        station[:4].upper(): wthfile.read_station(station, CORPUS / "Weather")
+        wthfile.station_key(station): wthfile.read_station(station, CORPUS / "Weather")
         for station in {f.get("WSTA") for f in experiment.fields_.values()
                         if f.get("WSTA")}
     }
@@ -563,7 +563,7 @@ def test_a_relative_harvest_date_is_not_the_two_hundred_day_default(
                      if f.get("ID_SOIL")}
     }
     weather = {
-        station[:4].upper(): wthfile.read_station(station, CORPUS / "Weather")
+        wthfile.station_key(station): wthfile.read_station(station, CORPUS / "Weather")
         for station in {f.get("WSTA") for f in experiment.fields_.values()
                         if f.get("WSTA")}
     }
@@ -603,7 +603,7 @@ def _map(path, masterinput_copy, modelsdictionary_db):
                      if f.get("ID_SOIL")}
     }
     weather = {
-        station[:4].upper(): wthfile.read_station(station, CORPUS / "Weather")
+        wthfile.station_key(station): wthfile.read_station(station, CORPUS / "Weather")
         for station in {f.get("WSTA") for f in experiment.fields_.values()
                         if f.get("WSTA")}
     }

@@ -34,6 +34,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from modfilegen.Importer.DssatImporter import conversions as cv
 from modfilegen.Importer.DssatImporter import experiment as ex
 from modfilegen.Importer.DssatImporter import identity
+from modfilegen.Importer.DssatImporter import wthfile
 from modfilegen.Importer.DssatImporter.defaults import DefaultOracle
 from modfilegen.Importer.changeset import ChangeSetBuilder, OverrideLevel
 from modfilegen.Importer.provenance import (
@@ -1453,9 +1454,9 @@ class _Mapper:
         point_id = soil_id = None
         if field is not None:
             station = field.get("WSTA")
-            if station and station[:4].upper() in self.weather_by_station:
+            if station and wthfile.station_key(station) in self.weather_by_station:
                 point_id = self.weather(
-                    self.weather_by_station[station[:4].upper()]
+                    self.weather_by_station[wthfile.station_key(station)]
                 )
             soil_code = field.get("ID_SOIL")
             if soil_code and soil_code in self.soils_by_code:
@@ -1497,8 +1498,12 @@ class _Mapper:
     def run(self, soils: Mapping[str, ex.SoilProfile],
             weather: Mapping[str, ex.WeatherSeries]):
         self.soils_by_code = dict(soils)
+        # Keyed by the whole WSTA field and not its first four
+        # characters: one WSTA is one record, because DSSAT opens one file
+        # per simulation. See wthfile.station_key.
         self.weather_by_station = {
-            code[:4].upper(): series for code, series in weather.items()
+            wthfile.station_key(code): series
+            for code, series in weather.items()
         }
         self.sowing_doy = None
         self.sowing_date = None

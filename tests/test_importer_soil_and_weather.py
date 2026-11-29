@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from modfilegen.Importer.DssatImporter import fixed_format as ff
-from modfilegen.Importer.DssatImporter import solfile, wthfile
+from modfilegen.Importer.DssatImporter import solfile, wthfile, xfile
 
 SOL = """*SOILS: General DSSAT Soil Input File
 ! DSSAT v4.8; 11/22/2024
@@ -218,7 +218,9 @@ def test_every_file_of_a_station_belongs_to_the_station(tmp_path):
     paths = wthfile.station_files("BRPI0201", tmp_path)
     series = wthfile.read_station("BRPI0201", tmp_path)
 
-    assert [path.name for path in paths] == ["BRPI0101.WTH", "BRPI0201.WTH"]
+    # The file WSTA names comes first -- it is the record -- and its
+    # sibling years follow.
+    assert [path.name for path in paths] == ["BRPI0201.WTH", "BRPI0101.WTH"]
     assert len(series.days) == 6
     assert len(series.source_files) == 2
 
@@ -282,20 +284,34 @@ def test_every_soil_profile_of_the_corpus_reads():
 @pytest.mark.skipif(
     not CORPUS.is_dir(), reason="dssat-csm-data is not on this machine"
 )
-def test_every_station_of_the_corpus_reads_every_day():
-    """212 stations and 552 779 daily rows, with nothing unparseable.
+def test_every_station_the_corpus_asks_for_reads_every_day():
+    """230 WSTA values, 597 658 daily rows, with nothing unparseable.
+
+    Enumerated from what the X files **ask for** and not from the file
+    names on disk, because one WSTA is one record: a four-letter field
+    resolves to its ``<code><yy>01`` years and an eight-character one to
+    the file it names. Scanning the directory for four-letter prefixes --
+    which this test used to do -- is the very assumption that merged
+    ``UFJA0219`` into the other 21 ``UFJA`` files.
 
     The count is the whole point: it is what the corpus holds, measured
     independently, so a reader that quietly skipped a file or a column
-    would come back short.
+    would come back short. Days are counted per record, so a file two
+    WSTA values both resolve to is counted in each -- they are two
+    records that happen to share a year.
     """
     directory = CORPUS / "Weather"
-    stations = sorted({
-        path.stem[:4].upper() for path in directory.glob("*.WTH")
-    })
+    asked = set()
+    for path in sorted(CORPUS.rglob("*")):
+        if not re.fullmatch(r"\.[A-Za-z]{2}X", path.suffix):
+            continue
+        for field in xfile.read_x_file(path).fields_.values():
+            station = (field.get("WSTA") or "").strip()
+            if station:
+                asked.add(wthfile.station_key(station))
     days = problems = 0
     refused = []
-    for station in stations:
+    for station in sorted(asked):
         try:
             series = wthfile.read_station(station, directory)
         except Exception as exc:
@@ -304,27 +320,29 @@ def test_every_station_of_the_corpus_reads_every_day():
         days += len(series.days)
         problems += len(series.problems)
 
-    # 10 stations hold a calendar day two of their records disagree
-    # about, so none of the three is importable and read_station says so
-    # by line. Mostly a multi-year file and a per-year file of the same
-    # station giving different values for a year they both cover
-    # (UFJA0219.WTH against UFJA0301.WTH and its successors), and in
-    # MSKB0701.WTH a cross of two TMAX and two TMIN candidates left in
-    # the distribution. Before this they were refused too, far
-    # downstream and with a message that blamed identity.py.
-    assert [entry.split(":")[0] for entry in refused] == [
-        "ALCL", "BUCH", "CIEB", "IETH", "IUAF",
-        "IUAM", "IUCA", "TUPA", "UFJA", "UFQU",
-    ]
-    assert len(stations) == 212
-    assert days == 552779
-    # 395 cells of 582 783 are malformed in the corpus itself: three
-    # values jammed into one field with no separator
-    # (`'   5.25-10.00-13.00'`), a sentence in the last column
-    # (`'Wind data from Ames 8 WSW'`), an inline note. They are recorded,
-    # which is the point -- a reader that returned None for them without
-    # a word would lose them and nobody would know.
-    assert problems == 395
+    assert len(asked) == 230
+    assert days == 597658
+    # Three records measure a calendar day twice and disagree about it,
+    # which is a defect of the files themselves: BUCH9801 writes 1998-091
+    # as all -99 and then as real values, IUAF9701 and TUPA2001 give two
+    # readings of one day. Before the WSTA key these were ten, because a
+    # multi-year file and the per-year files of the same prefix were read
+    # as one record -- a contradiction DSSAT never sees, since it opens
+    # exactly one file.
+    measured_twice = [entry.split(":")[0] for entry in refused
+                      if "measured twice" in entry]
+    assert measured_twice == ["BUCH", "IUAF9901", "TUPA"]
+    # The other 24 name a file the corpus does not ship -- 14 of them
+    # TRKO variants. DSSAT would stop on them too: ipexp.for:775 reports
+    # "Neither <file> nor <code>.WTH" and there is no TRKO.WTH either.
+    assert len(refused) == 27
+    # 483 cells are malformed in the corpus itself: three values jammed
+    # into one field with no separator (`'   5.25-10.00-13.00'`), a
+    # sentence in the last column (`'Wind data from Ames 8 WSW'`), an
+    # inline note. They are recorded, which is the point -- a reader that
+    # returned None for them without a word would lose them and nobody
+    # would know.
+    assert problems == 483
 
 
 @pytest.mark.skipif(
@@ -338,6 +356,7 @@ def test_the_soil_and_station_of_brpi0202_are_found_where_the_x_file_says():
 
     assert Path(profile.source_file).name == "BR.SOL"
     assert len(profile.layers) == 3
-    assert series.station == "BRPI"
+    # The series is named by the WSTA field, which is the record.
+    assert series.station == "BRPI0201"
     assert len(series.days) == 365
     assert series.header.get("WNDHT") == "2.0"

@@ -646,6 +646,47 @@ and linked to an issue or pull request when one exists.
   parameter twice with different values, 2 naming a soil profile no
   `.SOL` holds, 1 naming a station with no file.
 
+- [x] **One `WSTA` is one weather record.** `station_files` took the
+  first four characters of the field and returned every `.WTH` beginning
+  with them, which merged records DSSAT keeps apart: the 22 `UFJA*` files
+  became one station, and the nineteen years of `UFJA0219.WTH` then
+  contradicted the per-year files covering the same years. 8 618 days of
+  the corpus collided that way, and the duplicate-day guard refused 10
+  stations for a disagreement the experiments never had.
+
+  DSSAT's rule turns on the **eighth character** of the field
+  (`ipexp.for:697`), not on how long the name looks. Blank gives
+  `FORMAT (A4,I2.2,A6)` -- `<code><yy>01.WTH`, one file per year -- and
+  anything else gives `FORMAT (3A4)`, the eight-character name exactly.
+  Only positions 5-6 are ever rewritten for another year
+  (`IPWTH_alt.for:260`), so from `IUAM9702` the sibling years are
+  `IUAM<yy>02` and never `IUAM9701`, which is a different record of the
+  same years. And the rewriting happens only when the named file holds a
+  **single** calendar year (`NYEAR == 1`, line 257), which is content and
+  not name: `UFJA1701.WTH` holds 2017 and is extended to its 21 sibling
+  years, `UFJA0219.WTH` holds nineteen and is read alone. A name that
+  resolves to nothing falls back on `<code>.WTH` (`ipexp.for:760`).
+
+  The corpus now maps **213 of 238** applicable experiments, up from 201.
+  Of the 230 `WSTA` values its X files ask for, 27 are refused: 24 name a
+  file the corpus does not ship (14 of them TRKO variants, and DSSAT
+  stops on those too -- there is no `TRKO.WTH` for its fallback either),
+  and **3** measure a day twice and disagree, which is a defect of the
+  files themselves. `BUCH9801` writes 1998-091 as all `-99` and then as
+  real values; `IUAF9701` and `TUPA2001` each give two readings of one
+  day.
+
+  **No effect on the export.** The weather file name is
+  `f"{management}{yy}01.WTH"` and the X file's `WSTA` is
+  `idMangt[0:4].upper()` -- both from the management, never from the
+  point. `idPoint` only looks rows up in `RAclimateD` and `Coordinates`,
+  and `codeSWstation` is written by the import and read by no converter.
+  The export always writes one file per year even where the original was
+  multi-year, and since its `WSTA` is four characters DSSAT rebuilds
+  `<WSTA><yy>01.WTH` per year to match. The only visible change is the
+  USM directory name, because `idsim` begins with `idPoint`; a
+  spatialised run is untouched, its `idPoint` being a coordinate pair.
+
 - [ ] An organic application needs a tillage policy to be **exported**.
   `writeBlockResidues` begins its query `SoilTillageOperations INNER JOIN
   CropManagement`, because the dictionary's rule for `DEPRES` reads the
