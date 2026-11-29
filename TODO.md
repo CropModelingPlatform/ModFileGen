@@ -749,11 +749,24 @@ and linked to an issue or pull request when one exists.
   0.019, 0.269, 0.018, 0.043, and `UFGA8401.CPX` still round-trips its
   residue line.
 
-- [ ] `CropManagement` is joined to `SimUnitList` on `idMangt` alone, in
-  the residue **and** fertiliser writers, so a management with several
-  `SeasonOrder` rows multiplies its operations by the number of seasons.
-  Masked while a rotation's seasons were written separately; worth
-  settling now that the import produces real rotations.
+- [ ] The only rotations in the corpus that apply residues are
+  `CHWC0012.SQX` and `CHWC0014.SQX`, 59 applications each, and neither
+  has been imported and run end to end yet. Worth doing, because it is
+  the one path that exercises the residue writer inside the successive
+  converter's per-season merge.
+
+  (A previous entry here claimed that joining `CropManagement` to
+  `SimUnitList` on `idMangt` alone multiplies a rotation's operations by
+  its number of seasons. **It does not.** The operations are joined on
+  the *policy code*, which differs per season, so each of the nine
+  `CropManagement` rows of `MSKB8901SQ_T1` contributes its own policy's
+  applications and its own sowing date: the generated `.SQX` carries
+  three fertiliser lines, at levels 1, 5 and 9, dated 89178, 91166 and
+  93182 from each season's own sowing. The per-season scoping is in
+  `dssatsuccessiveconverter`, which filters on `SeasonOrder` (line 421),
+  generates one input per component and merges the sections with
+  `level_for_rotation=True` -- for `*RESIDUES` exactly as for
+  `*FERTILIZERS`.)
 
 - [ ] The two stages still missing, and what each one blocks.
   **`applicability.py`** (stage 2): an experiment DSSAT can express and
