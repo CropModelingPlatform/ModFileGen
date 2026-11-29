@@ -353,6 +353,9 @@ class _Mapper:
         self.declared: set = set()
         self.rows_added: Dict[Tuple[str, Tuple[Any, ...]], Dict[str, Any]] = {}
         self.mapped_entities: set = set()
+        #: Per base id, the distinct converted value sets seen so far,
+        #: in first-seen order. See :meth:`named`.
+        self.conversions: Dict[str, List[Any]] = {}
 
     # --- rows ------------------------------------------------------------
 
@@ -373,6 +376,30 @@ class _Mapper:
             return
         self.rows_added[(table, identity_of)] = dict(values)
         self.builder.add_row(table, values, key=key)
+
+    def named(self, base: str, signature: Any) -> str:
+        """The id for one conversion of a level, reusing it when it repeats.
+
+        Several treatments point at one level, and some conversions need
+        the treatment's context -- the soil for an initial water content,
+        the season's sowing for an operation's date -- so one level can
+        become more than one set of values. What decides is **the values
+        the level converts to**, not which treatment pointed at it: the
+        first distinct conversion keeps the plain name and a ``v2``, ``v3``
+        suffix appears only where the values really differ.
+
+        So nine treatments standing on nine soils but converting ``IC 1``
+        identically still share one set, while ``GLOB1632.LTX``, whose
+        nine profiles give nine different water contents, gets nine.
+        Stuffing the soil into every key instead would have created nine
+        sets whether or not they differed.
+        """
+        seen = self.conversions.setdefault(base, [])
+        for index, known in enumerate(seen, start=1):
+            if known == signature:
+                return identity.variant(base, index)
+        seen.append(signature)
+        return identity.variant(base, len(seen))
 
     def done(self, what: str) -> bool:
         """Whether a shared entity has already been mapped.
@@ -712,7 +739,6 @@ class _Mapper:
         should come to read it -- but the profile row has to carry the
         depth-weighted mean or the export has nothing to write.
         """
-        id_ini = identity.initial_conditions(self.x.code, level.number)
         whole = _weighted(profile.layers) if profile is not None else {}
         bulk_density = whole.get("SBDM")
         depth = whole.get("depth")
@@ -724,7 +750,7 @@ class _Mapper:
             lower = _number(row, "ICBL")
             soil_layer = _layer_at(profile, lower)
             rows.append({
-                "idIni": id_ini,
+                # idIni once the conversion is known: see self.named.
                 "NumLayer": number,
                 "Lup": upper,
                 "Ldown": lower,
@@ -741,13 +767,22 @@ class _Mapper:
             upper = lower if lower is not None else upper
             self.mapped("*INITIAL CONDITIONS", "ICBL", "SH2O", "SNH4", "SNO3")
 
-        self.add("InitialConditions", {
-            "idIni": id_ini,
+        profile_row = {
             "option": "detailed" if rows else "simple",
             "WStockinit": _mean_over_depth(rows, "WStockinit"),
             "Ninit": _mean_over_depth(rows, "Ninit"),
             "NH4initf": _mean_over_depth(rows, "NH4initf"),
-        }, ("idIni",))
+        }
+        # The id follows the values, not the treatment: two treatments
+        # converting this level against different soils get two sets, two
+        # converting it the same way share one.
+        id_ini = self.named(
+            identity.initial_conditions(self.x.code, level.number),
+            (tuple(sorted(profile_row.items())),
+             tuple(tuple(sorted(row.items())) for row in rows)),
+        )
+        self.add("InitialConditions", dict(profile_row, idIni=id_ini),
+                 ("idIni",))
         self.structural("*INITIAL CONDITIONS", "ICNAME")
         for column in ("PCR", "ICDAT", "ICRT", "ICND", "ICRN", "ICRE",
                        "ICWD", "ICRES", "ICREN", "ICREP", "ICRIP", "ICRID"):
@@ -758,7 +793,8 @@ class _Mapper:
                 section="*INITIAL CONDITIONS", idIni=id_ini,
             )
         for row in rows:
-            self.add("InitialConditionsLayers", row, ("idIni", "NumLayer"))
+            self.add("InitialConditionsLayers", dict(row, idIni=id_ini),
+                     ("idIni", "NumLayer"))
         return id_ini
 
     def _override_named(self, level, table, column, champ, value, rule,
@@ -860,7 +896,9 @@ class _Mapper:
         irrigation = self.x.level_for(treatment, "MI")
         codes["IrrigationPolicyCode"] = "0"
         if irrigation is not None:
-            code = identity.policy(self.x.code, "MI", irrigation.number, order)
+            code = self.named(
+                identity.policy(self.x.code, "MI", irrigation.number, order),
+                self._offsets(irrigation.rows, "IDATE", treatment, "IRRIG"))
             codes["IrrigationPolicyCode"] = code
             self.add("IrrigationPolicy", {
                 "IrrigationPolicyCode": code,
@@ -880,7 +918,10 @@ class _Mapper:
         fertiliser = self.x.level_for(treatment, "MF")
         codes["InoFertiPolicyCode"] = "0"
         if fertiliser is not None:
-            code = identity.policy(self.x.code, "MF", fertiliser.number, order)
+            code = self.named(
+                identity.policy(self.x.code, "MF", fertiliser.number, order),
+                self._offsets((fertiliser,) + fertiliser.rows, "FDATE",
+                              treatment, "FERTI"))
             codes["InoFertiPolicyCode"] = code
             # The first row of the level is an application like the
             # others: *FERTILIZERS is a list, so level.rows holds the
@@ -900,7 +941,10 @@ class _Mapper:
         tillage = self.x.level_for(treatment, "MT")
         codes["SoilTillPolicyCode"] = "0"
         if tillage is not None:
-            code = identity.policy(self.x.code, "MT", tillage.number, order)
+            code = self.named(
+                identity.policy(self.x.code, "MT", tillage.number, order),
+                self._offsets((tillage,) + tillage.rows, "TDATE",
+                              treatment, None))
             codes["SoilTillPolicyCode"] = code
             passes = (tillage,) + tillage.rows
             self.add("SoilTillPolicy", {
@@ -914,7 +958,10 @@ class _Mapper:
         residues = self.x.level_for(treatment, "MR")
         codes["OFertiPolicyCode"] = "0"
         if residues is not None:
-            code = identity.policy(self.x.code, "MR", residues.number, order)
+            code = self.named(
+                identity.policy(self.x.code, "MR", residues.number, order),
+                self._offsets((residues,) + residues.rows, "RDATE",
+                              treatment, "RESID"))
             codes["OFertiPolicyCode"] = code
             # *RESIDUES is a list, like *FERTILIZERS: the level itself is
             # the first application and level.rows holds the rest.
@@ -976,9 +1023,7 @@ class _Mapper:
         is ``Qmanure`` unchanged, and ``RDEP`` says the placement -- 0 is
         on the surface, anything else is incorporated.
         """
-        operation_id = identity.operation(
-            self.x.code, "MR", policy_level, number, order,
-        )
+        operation_id = identity.operation_in(code, number)
         depth = _number(level, "RDEP")
         incorporated = depth is None or depth != 0
         self.add("OrganicFOperations", {
@@ -1021,6 +1066,30 @@ class _Mapper:
                 idOperation=operation_id,
             )
 
+    def _offsets(self, rows, column: str, treatment: ex.Treatment,
+                 switch: Optional[str]):
+        """The dates of a level as this season converts them.
+
+        What names a policy: a level becomes a different policy only when
+        its dates convert differently, which happens when the season's
+        sowing differs -- ``EBPL8501.MZX`` gives residue level ``MR 1`` to
+        a maize sown 84361 and to a fallow sown not at all, so one stores
+        ``-4`` and the other nothing. Two treatments with the same level
+        and the same sowing still share one policy.
+        """
+        relative = (switch is not None
+                    and self._dates_are_relative(treatment, switch))
+        offsets = []
+        for row in rows:
+            try:
+                offsets.append(cv.day_offset(
+                    self.sowing_date, row.get(column), relative, switch or "",
+                ) if relative or self.sowing_date else None)
+            except ValueError:
+                # Reported where the row is mapped, with its own message.
+                offsets.append("unreadable")
+        return tuple(offsets)
+
     def _dates_are_relative(self, treatment: ex.Treatment,
                             switch: str) -> bool:
         """Whether this treatment dates a family of operations as DAP.
@@ -1042,9 +1111,7 @@ class _Mapper:
             cv.days_between(self.sowing_date, level.get("TDATE"))
             if self.sowing_date and level.get("TDATE") else None
         )
-        operation_id = identity.operation(
-            self.x.code, "MT", policy_level, number, order,
-        )
+        operation_id = identity.operation_in(code, number)
         self.add("SoilTillageOperations", {
             "IdTillOp": operation_id,
             "SoilTillPolicyCode": code,
@@ -1069,9 +1136,7 @@ class _Mapper:
             offset = cv.day_offset(
                 self.sowing_date, row.get("IDATE"), relative, "IRRIG",
             ) if relative or self.sowing_date else None
-            operation_id = identity.operation(
-                self.x.code, "MI", level.number, number, order,
-            )
+            operation_id = identity.operation_in(code, number)
             self.add("IrrigationFOperations", {
                 "idIrrigation": operation_id,
                 "IrrigationPolicyCode": code,
@@ -1094,9 +1159,7 @@ class _Mapper:
         offset = cv.day_offset(
             self.sowing_date, level.get("FDATE"), relative, "FERTI",
         ) if relative or self.sowing_date else None
-        operation_id = identity.operation(
-            self.x.code, "MF", policy_level, number, order,
-        )
+        operation_id = identity.operation_in(code, number)
         self.add("InorganicFOperations", {
             "idFertInorg": operation_id,
             "InorgFertiPolicyCode": code,

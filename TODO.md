@@ -687,6 +687,41 @@ and linked to an issue or pull request when one exists.
   USM directory name, because `idsim` begins with `idPoint`; a
   spatialised run is untouched, its `idPoint` being a coordinate pair.
 
+- [x] **A level is named by what it converts to.** Several treatments
+  point at one level, and some conversions need the treatment's context:
+  an initial water content is a percentage of available water, which
+  needs the soil's `SLLL` and `SDUL`, and an operation's date is an
+  offset from the season's sowing. So one level can become more than one
+  set of values, and keyed on the level alone the second set collided --
+  `ChangeSetBuilder` refusing a duplicate identity and blaming
+  `identity.py`. 12 experiments failed on `InitialConditions` and 6 on
+  `OrganicFOperations`.
+
+  What decides is **the values the level converts to**, not which
+  treatment pointed at it. `_Mapper.named()` keeps, per base id, the
+  distinct conversions seen so far: the first keeps the plain name and a
+  `v2`, `v3` suffix appears only where the values really differ, so the
+  count of entities is the count of distinct conversions. `GLOB1632.LTX`
+  points 36 treatments at `IC 1` over 8 profiles and gets 8 variants,
+  because the water contents genuinely differ per soil; `BRPI0202` still
+  gets its 2 sets, unchanged. Putting the soil in every key instead --
+  which was tried first -- would have created a set per soil whether or
+  not the values differed.
+
+  Policies are named the same way, from the offsets their dates convert
+  to (`_offsets`), and an operation's id is built from its policy's
+  (`identity.operation_in`) so it follows the variant. Two treatments
+  with the same level **and** the same sowing still share one policy,
+  which is the common case: `EBPL8501.MZX` needed two only because
+  residue level `MR 1` serves a maize sown 84361 and a fallow sown not at
+  all.
+
+  The corpus maps **225 of 238** applicable experiments, up from 213. The
+  13 left are all defects of the data or files the corpus does not ship:
+  4 name a soil profile no `.SOL` holds, 3 measure a weather day twice
+  and disagree, 2 name a weather file that is absent, 1 gives `sloc`
+  twice for one layer with different values (`GHWA040001`), and 3 others.
+
 - [ ] An organic application needs a tillage policy to be **exported**.
   `writeBlockResidues` begins its query `SoilTillageOperations INNER JOIN
   CropManagement`, because the dictionary's rule for `DEPRES` reads the

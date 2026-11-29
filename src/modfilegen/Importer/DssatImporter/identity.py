@@ -53,6 +53,28 @@ def initial_conditions(experiment: str, level: int) -> str:
     return _checked(f"{experiment}_IC{level}")
 
 
+def variant(base: str, index: int) -> str:
+    """The ``index``-th distinct conversion of one level: ``..._IC1v2``.
+
+    A level is shared by treatments whose context differs, and some of
+    the conversions need that context: an initial water content is a
+    percentage of available water, which needs the soil's ``SLLL`` and
+    ``SDUL``, and an operation's date is an offset from the season's
+    sowing. ``GLOB1632.LTX`` points sixteen treatments at ``IC 1`` over
+    nine different profiles; ``EBPL8501.MZX`` gives residue level ``MR 1``
+    to a maize sown 84361 and to a fallow sown not at all.
+
+    So the number of entities is **the number of distinct conversions**,
+    not the number of treatments and not the cross product with the
+    soils: the first variant keeps the plain name, and a suffix appears
+    only where the values genuinely differ. Nine treatments converting
+    identically still share one set.
+    """
+    if index <= 1:
+        return _checked(base)
+    return _checked(f"{base}v{index}")
+
+
 def policy(experiment: str, kind: str, level: int, season: int = 1) -> str:
     """A strategy, named by the pointer and the season: ``..._MI1S1``.
 
@@ -74,6 +96,17 @@ def operation(experiment: str, kind: str, level: int, number: int,
               season: int = 1) -> str:
     """One application: ``BRPI0202MZ_MI1S1_3``, the third of its policy."""
     return _checked(f"{experiment}_{kind}{level}S{season}_{number}")
+
+
+def operation_in(policy_code: str, number: int) -> str:
+    """The ``number``-th application of an already-named policy.
+
+    Built from the policy's own id rather than from the level, so an
+    operation follows its policy through :func:`variant`: the second
+    distinct conversion of ``MR 1`` gives ``..._MR1S1v2_1`` and not a
+    second claim on ``..._MR1S1_1``.
+    """
+    return _checked(f"{policy_code}_{number}")
 
 
 def simulation(point_id: str, start_year: int, management_id: str,
