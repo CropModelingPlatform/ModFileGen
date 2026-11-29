@@ -337,23 +337,29 @@ def season_harvest_date(simunit_row, season_row, management):
         return window_end
     if duration <= 0:
         return window_end
-    planting = julian_date(
+    reference_day, sown = season_reference_day(management)
+    reference = julian_date(
         int(simunit_row["StartYear"]) + season_year_offset(management),
-        int(management["sowingdate"]),
+        reference_day,
     )
-    return min(window_end, planting + timedelta(days=duration))
+    if not sown:
+        # DHarvest is the fallow's harvest day of year, not a duration,
+        # so the reference already *is* the end of the season.
+        return min(window_end, reference)
+    return min(window_end, reference + timedelta(days=duration))
 
 
 def apply_successive_management_dates(sections, simunit_row, season_row, management):
     """Replace legacy standard-mode dates with successive calendar dates."""
-    planting = julian_date(
+    reference_day, sown = season_reference_day(management)
+    reference = julian_date(
         int(simunit_row["StartYear"]) + season_year_offset(management),
-        int(management["sowingdate"]),
+        reference_day,
     )
-    legacy_planting = julian_date(
-        int(season_row["StartYear"]), int(management["sowingdate"])
+    legacy_reference = julian_date(
+        int(season_row["StartYear"]), reference_day
     )
-    shift_days = (planting - legacy_planting).days
+    shift_days = (reference - legacy_reference).days
     for section in (
         "*PLANTING",
         "*IRRIGATION",
@@ -362,10 +368,13 @@ def apply_successive_management_dates(sections, simunit_row, season_row, managem
         "*TILLAGE",
     ):
         shift_section_dates(
-            sections, section, shift_days, legacy_planting.year
+            sections, section, shift_days, legacy_reference.year
         )
     # PDATE is authoritative even when a legacy writer emits an unusual value.
-    set_section_date(sections, "*PLANTING", date_to_yydoy(planting))
+    # A fallow season has no planting to be authoritative about, and its
+    # reference is its harvest day, not a sowing.
+    if sown:
+        set_section_date(sections, "*PLANTING", date_to_yydoy(reference))
 
 
 def data_lines(lines):
@@ -479,6 +488,35 @@ def successive_managements(row, master_input_connection):
     return dataframe.to_dict(orient="records")
 
 
+def season_reference_day(management):
+    """``(day of year, it was sown)`` -- the day a season's dates count from.
+
+    Its sowing, or, for a fallow that declares no planting, the day of
+    year its harvest falls on. ``DHarvest`` carries a duration after
+    sowing for a sown season and the harvest's **own day of year** for a
+    fallow, which is the only reference such a season has; the harvest
+    writer of ``dssatxconverter`` reads the same distinction when
+    ``sowingdate`` is null.
+
+    Three places here used to do ``int(management["sowingdate"])``
+    outright, which raised ``cannot convert float NaN to integer`` on the
+    first imported rotation whose fallows have no sowing date at all --
+    ``CHWC0012.SQX``, 8 of whose 17 seasons are bare fallow. ``MSKB8901``
+    hid it: its fallows do declare a planting level.
+    """
+    sowing = management.get("sowingdate")
+    if sowing is not None and not pd.isna(sowing):
+        return int(sowing), True
+    harvest = management.get("DHarvest")
+    if harvest is None or pd.isna(harvest) or int(harvest) <= 0:
+        raise ValueError(
+            f"Season {management.get('SeasonOrder')} has neither a sowing"
+            " date nor a harvest day to count its dates from; a fallow"
+            " needs DHarvest as its own day of year"
+        )
+    return int(harvest), False
+
+
 def first_operation_offset(management, master_input_connection=None):
     """Return the earliest sowing-relative operation offset for a season."""
     offsets = [0]
@@ -519,15 +557,16 @@ def first_operation_offset(management, master_input_connection=None):
 
 
 def management_first_operation_date(management, simunit_row, connection=None):
-    sowing_day = int(management["sowingdate"])
-    if not 1 <= sowing_day <= 366:
+    reference_day, sown = season_reference_day(management)
+    if not 1 <= reference_day <= 366:
         raise ValueError(
-            f"Invalid sowingdate {sowing_day} for season {management['SeasonOrder']}; "
+            f"Invalid {'sowingdate' if sown else 'DHarvest'} {reference_day}"
+            f" for season {management['SeasonOrder']}; "
             "use SeasonYearOffset for years after the first"
         )
-    sowing_year = int(simunit_row["StartYear"]) + season_year_offset(management)
-    planting = julian_date(sowing_year, sowing_day)
-    return planting + timedelta(
+    reference_year = int(simunit_row["StartYear"]) + season_year_offset(management)
+    reference = julian_date(reference_year, reference_day)
+    return reference + timedelta(
         days=first_operation_offset(management, connection)
     )
 
