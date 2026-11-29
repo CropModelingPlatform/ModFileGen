@@ -195,6 +195,17 @@ ignored. Such an experiment must fail the import until the schema grows a
 
 ## `*INITIAL CONDITIONS` — partial
 
+When a treatment selects `IC=0`, the importer creates one shared
+`InitialConditions` row with `idIni='0'`, `option='simple'`,
+`WStockinit=100`, `Ninit=0` and `NH4initf=0`, and points its simulation
+at that row. It does not select any unreferenced measured initial level.
+DSSAT's zero-residue defaults from `IPSLIN` are stored as initial-condition
+overrides only where they differ from the resolved dictionary default.
+The ledger traces these derived values to the treatment's `IC` column.
+`INSOIL` interprets the absent water as field capacity, which is 100% of
+available water in MasterInput; no measured layer rows are invented.
+
+
 ```
 @C   PCR ICDAT ICRT ICND ICRN ICRE ICWD ICRES ICREN ICREP ICRIP ICRID ICNAME
  1    MZ 02060  -99  -99    1    1  -99  5100   1.5   -99   100    15 rainfed

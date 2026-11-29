@@ -779,3 +779,37 @@ def test_replacement_with_valid_foreign_keys():
         repository.write(builder.build(), connection, clear_existing=True)
         assert connection.execute("SELECT * FROM GeneralInformation").fetchall() == [("new",)]
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@needs_corpus
+def test_ic_zero_creates_one_default_set_and_exports_field_capacity(
+    masterinput_copy, modelsdictionary_db,
+):
+    from modfilegen.Converter.DssatConverter import dssatxconverter
+    from modfilegen.parameter_resolver import ParameterResolver
+    with sqlite3.connect(masterinput_copy) as master, sqlite3.connect(modelsdictionary_db) as dictionary:
+        change, *_ = import_command.import_experiment(
+            CORPUS / 'Alfalfa' / 'AGZG1219.ALX', master, dictionary,
+            CORPUS / 'Soil', CORPUS / 'Weather',
+        )
+        assert master.execute(
+            'SELECT idIni, WStockinit, Ninit, NH4initf, option FROM InitialConditions'
+        ).fetchall() == [('0', 100.0, 0.0, 0.0, 'simple')]
+        assert master.execute('SELECT DISTINCT idIni FROM SimUnitList').fetchall() == [('0',)]
+        assert master.execute('SELECT count(*) FROM InitialConditionsLayers').fetchone()[0] == 0
+        resolver = ParameterResolver(dictionary, master)
+        resolver.prefetch_initial_conditions('dssat', ['dssat_x_initial_condition'], ['0'])
+        params = resolver.resolve_initial_conditions('dssat', 'dssat_x_initial_condition', '0')
+        for champ in ('icres', 'icren', 'icrep', 'icrid', 'wresr', 'wresnd'):
+            assert float(params[champ]) == 0
+        sim, = master.execute('SELECT idsim FROM SimUnitList LIMIT 1').fetchone()
+        block = dssatxconverter.writeBlockInitialConditionData(
+            'dssat_x_initial_condition_data', sim, dictionary, master,
+        )
+        exported = [line.split() for line in block.splitlines() if line and not line.startswith('@')]
+        layers = master.execute('SELECT Wfc, cf FROM SoilLayers ORDER BY NumLayer').fetchall()
+        assert len(exported) == len(layers)
+        for line, (wfc, cf) in zip(exported, layers):
+            assert float(line[2]) == pytest.approx(wfc / 100 * (1 - (cf or 0) / 100), abs=0.00051)
+            assert float(line[3]) == float(line[4]) == 0
+        assert any(entry.rule == 'initial.ic_zero_defaults' for entry in change.ledger.entries)

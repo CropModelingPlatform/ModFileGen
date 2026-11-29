@@ -15,6 +15,10 @@ and linked to an issue or pull request when one exists.
   initial conditions, overrides and simulation lists. Preserve reference
   catalogues and leave dry runs or failed writes unchanged.
 
+- [x] Import DSSAT `IC=0` as the shared initial set `idIni='0'`, with
+  100% available water and zero mineral nitrogen; preserve the zero-residue
+  defaults through ParameterResolver overrides and check the exported layers.
+
 ## Next
 
 - [ ] Correct the MasterInput schema foreign key from
@@ -22,7 +26,17 @@ and linked to an issue or pull request when one exists.
   SQLite reports a foreign-key mismatch when enforcement is enabled.
 
 - [ ] Support DSSAT mowing schedules (`.MOW`) through import and export,
-  and validate `Alfalfa/AGZG1219.ALX` end to end.
+  and validate `Alfalfa/AGZG1219.ALX` end to end. Deferred while the STICS
+  import starts: this needs a dated cutting-operation family and its
+  management policy in MasterInput, a documented schema migration, and
+  dictionary definitions for DSSAT-specific parameters routed through
+  `OperationParameterOverrides` / `ParameterResolver`. The shipped dictionary
+  and MasterInput currently have no representation for `MOW` (remaining
+  biomass), `RSPLF` (remaining leaf percentage), `MVS` (post-cut vegetative
+  stage) or `RSHT` (remaining height). Handle automatic cutting separately
+  through management overrides (`HMFRQ`, `HMGDD`, `HMCUT`, `HMMOW`, `HRSPL`,
+  `HMVS`); add import/export and roundtrip tests for reported and automatic
+  cuts in standard and successive simulations.
 
 - [ ] Build an **import** level, so that a real model experiment can be
   round-tripped: model files → run → `MasterInput` → export → run → compare
@@ -1753,6 +1767,10 @@ and linked to an issue or pull request when one exists.
 - [ ] Add regression tests for default, computed, and explicit `q0` values.
 
 ## Completed
+
+- [x] Expose the existing STICS v9-to-v11 cultivar conversion as
+  `agriscale convert-stics-cultivars`, with a v11 template, multiple source
+  files, destination directory, error statuses, CLI tests and documentation.
 
 - [x] Align DSSAT initial-condition `SH2O` with effective whole-soil `SLLL`
   and `SDUL`, including shared fine-earth correction, layer/profile `SLCF`

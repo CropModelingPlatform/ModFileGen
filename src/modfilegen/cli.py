@@ -18,6 +18,7 @@ import json
 import sys
 
 from modfilegen import (
+    convert_stics_cultivars_command,
     engines,
     fixtures,
     import_command,
@@ -128,6 +129,13 @@ def build_parser():
         )
     )
 
+    convert_stics_cultivars_command.add_arguments(
+        commands.add_parser(
+            "convert-stics-cultivars",
+            help="convert STICS v9 plant/cultivar files using a v11 template",
+        )
+    )
+
     demo = commands.add_parser(
         "fixture", help="build the packaged demo databases"
     )
@@ -159,6 +167,9 @@ def main(argv=None):
 
     if arguments.command == "roundtrip":
         return roundtrip_command.perform(arguments, sys.stdout)
+
+    if arguments.command == "convert-stics-cultivars":
+        return convert_stics_cultivars_command.perform(arguments, sys.stdout)
 
     if arguments.command == "fixture":
         fixtures.write_demo(arguments.out, sys.stdout)

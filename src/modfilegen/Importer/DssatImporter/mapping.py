@@ -724,6 +724,34 @@ class _Mapper:
                     IdSoil=id_soil, NumLayer=layer,
                 )
 
+    def default_initial_conditions(self, treatment: ex.Treatment) -> str:
+        """Materialise DSSAT's IC=0 defaults (IPSLIN then INSOIL)."""
+        values = dict(idIni="0", option="simple", WStockinit=100.0,
+                      Ninit=0.0, NH4initf=0.0)
+        if ("InitialConditions", ("0",)) not in self.rows_added:
+            source = treatment["IC"]
+            self.add("InitialConditions", values, ("idIni",))
+            for column in ("WStockinit", "Ninit", "NH4initf"):
+                self.ledger.record(
+                    rule="initial.ic_zero_defaults",
+                    target=f"InitialConditions.{column}",
+                    value=Sourced(values[column], source.raw, source.origins),
+                )
+            # These are model-specific profile values, not MasterInput
+            # columns. Keep the same delta rule as measured IC levels.
+            defaults = dict(WRESR=0, WRESND=0, EFINOC=1, EFNFIX=1,
+                            ICWD=-99, ICRES=0, ICREN=0, ICREP=0,
+                            ICRIP=100, ICRID=0)
+            table = "dssat_x_initial_condition"
+            for champ, value in defaults.items():
+                if self.oracle.is_delta(table, champ, value):
+                    self.builder.add_override(
+                        OverrideLevel.INITIAL_CONDITIONS, table, champ,
+                        Sourced(value, source.raw, source.origins),
+                        rule="initial.ic_zero_defaults", idIni="0",
+                    )
+        return "0"
+
     def initial_conditions(self, level: ex.Level, profile=None) -> str:
         """``*INITIAL CONDITIONS``: the profile line and its layers.
 
@@ -1559,7 +1587,10 @@ class _Mapper:
         id_ini = self.initial_conditions(
             initial, self.soils_by_code.get(field.get("ID_SOIL"))
             if field else None,
-        ) if initial else None
+        ) if initial else (
+            self.default_initial_conditions(treatment)
+            if treatment.get("IC") == 0 else None
+        )
         return {
             "point_id": point_id,
             "soil_id": soil_id,

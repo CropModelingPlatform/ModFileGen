@@ -347,3 +347,39 @@ the variable and both values.
    has a structural cause left; ``TODO.md`` tracks what is known. A
    variable that comes back exactly ``0.0`` is usually an output switch
    that was not asked for rather than a simulation difference.
+
+Converting STICS v9 cultivars to v11
+-----------------------------------
+
+``agriscale convert-stics-cultivars`` converts one or more STICS v9 text
+plant/cultivar files to the layout of a v11 template. No model engine or
+MasterInput database is needed.
+
+.. code-block:: powershell
+
+    agriscale convert-stics-cultivars "cultivars\v9\maize.txt" --template "cultivars\v11\maize_template.txt" --output-dir "cultivars\converted"
+
+.. code-block:: bash
+
+    agriscale convert-stics-cultivars cultivars/v9/maize.txt cultivars/v9/maize_other.txt --template cultivars/v11/maize_template.txt --output-dir cultivars/converted
+
+``sources`` are explicit source file paths. ``--template`` and
+``--output-dir`` are required. Use a template for the same species as the
+sources; different species need separate invocations with their own template.
+The destination directory is created and the original filenames are retained.
+Source filenames must be distinct, including on Windows. A destination that
+would overwrite a source or the template is refused. Other existing destination
+files are overwritten.
+
+The existing conversion utility retains v9 species and cultivar values for
+parameters present in v11, including species parameters moved into cultivar
+blocks. New parameters come from the v11 template. A cultivar absent from the
+template uses its first cultivar block for defaults. Parameters absent from
+the v11 layout are dropped. The command reports counts for retained, moved,
+new and dropped parameters. Generated text files use UTF-8 and CRLF, as in
+the original utility.
+
+Exit status is ``0`` for success, ``1`` for a conversion or file error, and
+``2`` for invalid command syntax. Files are converted in order; if a later
+file fails, earlier converted files remain in the output directory. The
+standalone ``convert_stics_v9_cultivars_to_v11.py`` utility is still available.
