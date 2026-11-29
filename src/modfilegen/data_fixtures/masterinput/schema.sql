@@ -311,6 +311,39 @@ CREATE TABLE dailyobs (
     maturitydate_calendar TEXT
 );
 
+CREATE TABLE IF NOT EXISTS PhenologyObs (
+    idsim       TEXT    NOT NULL,
+    PlantOrder  INTEGER NOT NULL DEFAULT 1,   -- 1 dominant, 2 dominated
+    SeasonOrder INTEGER NOT NULL DEFAULT 1,
+    Stage       TEXT    NOT NULL,             -- ilevs, iamfs, imats, irecs...
+    obs_year    INTEGER,
+    DOY         INTEGER,                      -- as the file gives it
+    obs_date    TEXT,                         -- the calendar date it resolves to
+    source_file TEXT,
+    PRIMARY KEY (idsim, PlantOrder, SeasonOrder, Stage)
+);
+
+CREATE TABLE IF NOT EXISTS ObservationSeries (
+    idsim       TEXT    NOT NULL,
+    PlantOrder  INTEGER NOT NULL DEFAULT 1,
+    SeasonOrder INTEGER NOT NULL DEFAULT 1,
+    Variable    TEXT    NOT NULL,             -- lai, masec, HR, AZnit...
+    -- The (n) of HR(1), and 0 for a variable that has none. Zero rather
+    -- than NULL so that the primary key holds: SQLite treats two NULLs as
+    -- distinct, which would let the same measurement in twice.
+    LayerIndex  INTEGER NOT NULL DEFAULT 0,
+    obs_year    INTEGER NOT NULL,
+    DOY         INTEGER NOT NULL,
+    obs_date    TEXT    NOT NULL,
+    Value       REAL,
+    source_file TEXT,
+    PRIMARY KEY (idsim, PlantOrder, SeasonOrder, Variable, LayerIndex, obs_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_phenology_obs_idsim ON PhenologyObs (idsim);
+CREATE INDEX IF NOT EXISTS idx_observation_series_idsim
+ON ObservationSeries (idsim, Variable);
+
 CREATE INDEX idx_idCoord ON Coordinates (idPoint);
 
 CREATE UNIQUE INDEX uq_coordinates_idpoint
