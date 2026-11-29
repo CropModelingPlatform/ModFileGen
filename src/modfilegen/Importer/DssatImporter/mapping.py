@@ -1032,20 +1032,38 @@ class _Mapper:
         begin before it. ``SDATE`` of the simulation controls is the
         fallback and the sowing date the last resort.
 
-        The three are often the same day -- ``BRPI0202`` has ``ICDAT`` and
-        ``SDATE`` both at 02060 -- but they mean different things, and
-        starting at the sowing date instead lost twelve days of soil
-        water: 26 mm of soil evaporation over the season.
+        DSSAT itself reads ``SDATE`` when ``START = S``
+        (``ipexp.for:654``), and the two are the same date in a
+        well-formed experiment -- ``BRPI0202`` has both at 02060. An
+        experiment where they disagree is refused by
+        ``applicability.reject_a_start_before_its_initial_conditions``
+        rather than followed, which is a deliberate choice: a soil state
+        measured after the simulation has begun is an inconsistency in the
+        file, and reproducing it would mean carrying two notions of a
+        start through the whole import.
         """
-        for level, column, section in (
-            (initial, "ICDAT", "*INITIAL CONDITIONS"),
-            (controls, "SDATE", "*SIMULATION CONTROLS"),
+        measured = initial.get("ICDAT") if initial is not None else None
+        declared = controls.get("SDATE") if controls is not None else None
+        # SDATE when the soil state is known by then, which is the normal
+        # case: 208 experiments of the corpus have the two on the same day
+        # and 16 measure the soil first -- one of them 49 years earlier,
+        # a generic profile, which is why ICDAT cannot simply win. The 42
+        # where ICDAT comes *after* SDATE are refused by applicability
+        # rather than reconciled here.
+        if declared is not None and measured is not None:
+            gap = cv.days_between(declared, measured)
+            if gap is not None and gap <= 0:
+                self.mapped("*SIMULATION CONTROLS", "SDATE")
+                self.mapped("*INITIAL CONDITIONS", "ICDAT")
+                return cv.yyddd_to_date(declared)
+        for value, column, section in (
+            (measured, "ICDAT", "*INITIAL CONDITIONS"),
+            (declared, "SDATE", "*SIMULATION CONTROLS"),
         ):
-            declared = level.get(column) if level is not None else None
-            if declared is None:
+            if value is None:
                 continue
             try:
-                start = cv.yyddd_to_date(declared)
+                start = cv.yyddd_to_date(value)
             except ValueError:
                 continue
             self.mapped(section, column)
@@ -1079,24 +1097,19 @@ class _Mapper:
         season's initial conditions and ends at the last season's harvest.
         """
         management_id = identity.management(self.x.code, number)
-        # SeasonYearOffset is counted from the **simulation's start
-        # year**, because the export reconstructs each sowing as
-        # StartYear + SeasonYearOffset. Counting it from the first
-        # season's own sowing is only the same thing when the simulation
-        # starts in the year it first sows: a simulation that starts in
-        # 1991 and sows in 1992 gives its first season an offset of 1.
-        #
-        # So the start year is settled before any season is written, from
-        # the first component's ICDAT, which is why it is read here and
-        # handed down.
-        years = [self.sowing_year_of(component) for component in components]
-        base = self.rotation_start_year(components[0], years)
+        # SeasonYearOffset counts from the simulation's start year,
+        # because the export reconstructs each date as
+        # StartYear + SeasonYearOffset. The offsets come from walking the
+        # rotation in order -- see :meth:`rotation_offsets` -- and not
+        # from the year digits of each season's own date, which a reused
+        # level makes stale.
+        offsets = self.rotation_offsets(components)
         seasons = []
         for order, component in enumerate(components, start=1):
-            year = years[order - 1]
-            offset = 0 if year is None or base is None else year - base
             seasons.append(
-                self.season(management_id, component, order, offset)
+                self.season(
+                    management_id, component, order, offsets[order - 1],
+                )
             )
 
         first, last = seasons[0], seasons[-1]
@@ -1117,31 +1130,71 @@ class _Mapper:
                 "idExperiment": self.x.code,
             }, ("idsim",))
 
-    def rotation_start_year(self, first: ex.Treatment,
-                            sowing_years) -> Optional[int]:
-        """The year the simulation begins, which the offsets count from.
+    def rotation_offsets(self, components) -> List[int]:
+        """``SeasonYearOffset`` for each component, by walking the rotation.
 
-        From the first component's ``ICDAT``, then its ``SDATE``, and only
-        then from its sowing -- the same order
-        :meth:`simulation_start` uses, because they must agree: the export
-        reads ``StartYear`` from ``SimUnitList`` and adds the offset.
+        The offset counts from the simulation's start year, and the year
+        of each season is found by advancing through the rotation rather
+        than read from its own date -- because a season's date can carry
+        a stale year. ``UFGA7804`` reuses planting level 1 for its first
+        and fifth seasons, so the fifth carries ``78120`` while it happens
+        in 1979; read from the digits, two seasons a year apart came out
+        with the same offset and the export put them in the same year.
+
+        So each season's reference day is its sowing, or its harvest when
+        it has no sowing -- a fallow component -- and the year chosen is
+        the first in which that day falls after the season before. On
+        ``UFGA7804`` this gives 0, 0, 0, 1, 1, 2: bean, fallow and bean in
+        1978, fallow and soybean in 1979, fallow in 1980.
         """
         start = self.simulation_start(
-            self.x.level_for(first, "IC"),
-            self.x.level_for(first, "SM"),
-            sowing_years[0] if sowing_years else None,
-            None,
+            self.x.level_for(components[0], "IC"),
+            self.x.level_for(components[0], "SM"),
+            None, None,
         )
-        return start[0] if start else None
+        start_year, start_doy = start if start and start[0] else (None, None)
+        if start_year is None:
+            return [0] * len(components)
 
-    def sowing_year_of(self, treatment: ex.Treatment) -> Optional[int]:
-        """The calendar year a component sows in, from its ``PDATE``."""
+        offsets: List[int] = []
+        year = start_year
+        previous = start_doy or 1
+        for component in components:
+            day = self.reference_day_of(component)
+            if day is None:
+                offsets.append(year - start_year)
+                continue
+            # The first year in which this day falls after the one
+            # before -- and the first season compares against the
+            # simulation's own start day like any other, because a
+            # simulation that opens on day 330 of 1988 and first sows on
+            # day 124 sows in 1989.
+            if day <= previous:
+                year += 1
+            offsets.append(year - start_year)
+            previous = day
+        return offsets
+
+    def reference_day_of(self, treatment: ex.Treatment) -> Optional[int]:
+        """The day of year a season is anchored on.
+
+        Its sowing, or its harvest when it has no sowing: a fallow
+        component of a rotation declares no planting level in 23 of the 58
+        cases, and its own harvest date is the only date it has.
+        """
         planting = self.x.level_for(treatment, "MP")
         sowing = planting.get("PDATE") if planting else None
-        if sowing is None:
+        if sowing is not None:
+            try:
+                return cv.date_to_doy(sowing)
+            except ValueError:
+                return None
+        harvest = self.x.level_for(treatment, "MH")
+        date_value = harvest.get("HDATE") if harvest else None
+        if date_value is None:
             return None
         try:
-            return cv.yyddd_to_date(sowing)[0]
+            return cv.date_to_doy(date_value)
         except ValueError:
             return None
 

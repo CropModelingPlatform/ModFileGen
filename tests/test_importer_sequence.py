@@ -295,10 +295,11 @@ def test_the_corpus_is_mostly_importable_and_the_rest_says_why():
 
     survey = applicability.survey(experiments)
 
-    assert len(survey["importable"]) == 269
-    assert len(survey["reject_an_unknown_crop"]) == 12
-    assert len(survey["reject_an_environment_modification"]) == 14
-    assert len(survey["reject_a_chemical_application"]) == 5
+    assert len(survey["importable"]) == 238
+    assert len(survey["reject_a_start_before_its_initial_conditions"]) == 42
+    assert len(survey["reject_an_unknown_crop"]) == 7
+    assert len(survey["reject_an_environment_modification"]) == 9
+    assert len(survey["reject_a_chemical_application"]) == 4
     assert sum(len(codes) for codes in survey.values()) == 300
 
 
@@ -397,6 +398,22 @@ def test_a_four_digit_year_is_read_too():
 
 
 @needs_corpus
+def test_the_soil_must_be_known_before_the_simulation_begins():
+    """Measuring the soil **before** the run is normal and accepted -- 16
+    experiments do it, one 49 years earlier with a generic profile, and
+    the start is then SDATE. Measuring it **after** is the contradiction,
+    and 42 experiments do that: UFGA7804 starts on 78110, sows on 78120
+    and samples its soil on 78166, after the crop is in the ground.
+    """
+    refused = xfile.read_x_file(CORPUS / "Sequence" / "UFGA7804.SQX")
+    accepted = xfile.read_x_file(CORPUS / "Maize" / "BRPI0202.MZX")
+
+    with pytest.raises(applicability.NotImportable, match="56 day"):
+        applicability.reject_a_start_before_its_initial_conditions(refused)
+    applicability.reject_a_start_before_its_initial_conditions(accepted)
+
+
+@needs_corpus
 def test_ten_of_the_eleven_sequence_experiments_import(tmp_path):
     """The eleventh, EBAF1101, names a weather station the corpus has no
     file for, and is refused by name rather than imported without it."""
@@ -434,3 +451,41 @@ def test_ten_of_the_eleven_sequence_experiments_import(tmp_path):
     assert len(imported) == 10
     assert imported["MSKB8902.SQX"] == 56
     assert list(refused) == ["EBAF1101.SQX"]
+
+
+def test_the_year_of_a_season_is_walked_and_not_read_from_its_date():
+    """A season's own date can carry a stale year.
+
+    `UFGA7804` reuses planting level 1 for its first and fifth seasons, so
+    the fifth carries `78120` while it happens in 1979 -- bean, fallow and
+    bean in 1978, then fallow and soybean in 1979, then fallow in 1980.
+    Read from the year digits, two seasons a year apart came out with the
+    same offset and the export put them in the same year.
+
+    So the year is found by advancing through the rotation: each season's
+    reference day is its sowing, or its harvest when it has none, and the
+    year is the first in which that day falls after the season before.
+    """
+    excerpt = EXCERPT.replace(
+        "@N R O C TNAME.................... CU FL SA IC MP MI MF MR MC MT ME MH SM\n"
+        " 1 1 1 0 LTER TREAT 1 HI MZ         1  1  0  1  1  0  0  0  0  0  0  0  1\n"
+        " 1 2 1 0 LTER TREAT 1 HI FA         2  1  0  0  2  0  0  0  0  0  0  0  1\n"
+        " 1 3 1 0 LTER TREAT 1 HI SB         3  1  0  0  3  0  0  0  0  0  0  0  1\n",
+        "@N R O C TNAME.................... CU FL SA IC MP MI MF MR MC MT ME MH SM\n"
+        " 1 1 1 0 Bean                       1  1  0  1  1  0  0  0  0  0  0  0  1\n"
+        " 1 2 1 0 Bean again                 1  1  0  0  2  0  0  0  0  0  0  0  1\n"
+        " 1 3 1 0 Bean a third time          1  1  0  0  1  0  0  0  0  0  0  0  1\n",
+    )
+    experiment = xfile.read_text(excerpt, "Sequence/X.SQX")
+    mapper = _mapper_for(experiment)
+
+    # Levels 1, 2 then 1 again: days 124, 267, 124. The third repeats a
+    # day already past, so it is the following year.
+    assert mapper.rotation_offsets(experiment.treatments) == [0, 0, 1]
+
+
+def _mapper_for(experiment):
+    """A mapper with no database, for the parts that need none."""
+    from modfilegen.Importer.DssatImporter.mapping import _Mapper
+
+    return _Mapper(experiment, oracle=None)

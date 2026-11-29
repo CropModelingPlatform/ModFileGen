@@ -469,6 +469,48 @@ and linked to an issue or pull request when one exists.
   share of the product taken off, which changes what the soil keeps --
   stops being the dictionary's for every simulation.
 
+- [x] **The year of a season is walked, not read from its own date.** A
+  date can carry a stale year: `UFGA7804` reuses planting level 1 for its
+  first and fifth seasons, so the fifth carries `78120` while it happens
+  in 1979. Read from the digits, two seasons a year apart came out with
+  the same `SeasonYearOffset` and the export put them in the same year.
+
+  Each season's reference day is its sowing, or its harvest when it has
+  none, and the year is the first in which that day falls after the
+  season before -- starting from the simulation's own start day, so a
+  simulation opening on day 330 of 1988 and first sowing on day 124 sows
+  in 1989. On `UFGA7804` that gives 0,0,0,1,1,2 (bean, fallow, bean in
+  1978; fallow, soybean in 1979; fallow in 1980) and `MSKB8901` keeps
+  0,0,1,1,2,2,3,3,4.
+
+  **DSSAT does the same thing**, which is worth recording because it was
+  asked and then confirmed in the source: `MgmtOps.for:127-144` recomputes
+  `YRDIF` per run as `YRS - YRO`, re-years the declared date to the run's
+  own year and bumps it by one if it still falls before the run's start.
+  So a single planting level reused across four seasons of weather does
+  give 78120, 79120, 80120, 81120 -- the day of year is kept and the year
+  is the run's.
+
+- [x] **The soil state must be known before the simulation begins**, and
+  an experiment where it is not is refused by name. Measured over the
+  corpus: 208 experiments have `ICDAT = SDATE`, 16 measure the soil
+  *before* the run starts -- normal practice, one of them 49 years
+  earlier with a generic profile -- and **42 measure it after**, which is
+  the contradiction. `UFGA7804` starts on 78110, sows on 78120 and
+  samples its soil on 78166.
+
+  The accepted cases take `SDATE` as the start, which is also what DSSAT
+  does when `START = S` (`ipexp.for:654`). Preferring `ICDAT`
+  unconditionally -- an earlier reading of the rule -- put `UFGA7804`'s
+  whole rotation a year out, and would have placed a 1929 generic profile
+  at the start of a modern run. The refusal is deliberate rather than
+  reconciling: a start for the window and another for the soil would be
+  two notions of a start carried through the whole import.
+
+  The survey now reads: **238 importable**, 42 for this reason, 9 for an
+  environment modification, 7 for an unknown crop, 4 for a chemical
+  application.
+
 - [ ] `dssatxconverter.py` defines `writeBlockEnvironment` **twice**,
   at lines 1202 and 1271, the second shadowing the first. Harmless today
   and a trap: a fix applied to the first has no effect, which cost a pass

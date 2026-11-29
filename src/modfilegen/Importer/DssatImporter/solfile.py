@@ -18,8 +18,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, Iterator, Mapping, Optional, Tuple
 
-from modfilegen.Importer.DssatImporter import experiment as ex
-from modfilegen.Importer.DssatImporter import fixed_format as ff
+from . import experiment as ex
+from . import fixed_format as ff
 from modfilegen.Importer.provenance import Origin, sourced
 
 __all__ = [
