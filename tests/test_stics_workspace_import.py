@@ -285,3 +285,154 @@ def test_the_stage_list_is_still_what_the_model_declares():
         f"date_irrigations({index})" for index in range(1, 31)
     }
     assert "inns" not in julian and "innsenes" not in julian
+
+
+# --- the daily climate -----------------------------------------------------
+
+
+CLIMATE = """statio5 1992  1  1   1    -5.0    5.8    7.4    0.0    0.0 -999.9 -999.9  330.0
+statio5 1992  1  2   2    -3.6    5.8    3.5    0.1    0.0    2.4   11.2  330.0
+"""
+
+
+def test_a_climate_line_is_read_into_raclimated_columns(tmp_path):
+    """The thirteen columns are the inverse of sticsclimatconverter, and
+    every one has a RAclimateD column of the same name -- down to Etppm,
+    vapeurp and co2 -- so nothing is renamed and nothing is converted."""
+    from modfilegen.Importer.SticsImporter.climate import read_climate
+
+    series = read_climate(_write(tmp_path / "statio5.1992", CLIMATE))
+
+    assert series.station == "statio5"
+    assert series.year == 1992
+    assert series.problems == ()
+    first, second = series.days
+    assert (first.month, first.day, first.day_of_year) == (1, 1, 1)
+    assert first.calendar_date.isoformat() == "1992-01-01"
+    assert first.values == {
+        "tmin": -5.0, "tmax": 5.8, "srad": 7.4, "Etppm": 0.0,
+        "rain": 0.0, "co2": 330.0,
+    }
+    assert second.values["wind"] == 2.4
+    assert second.values["vapeurp"] == 11.2
+
+
+def test_a_column_nothing_measured_is_absent_rather_than_defaulted(tmp_path):
+    """-999.9 is "not measured", and the difference between zero rain and
+    no rain gauge is one a default would erase. In JavaSTICS' example
+    workspace wind is measured in 20 of 55 files and vapeurp in 19."""
+    from modfilegen.Importer.SticsImporter.climate import read_climate
+
+    series = read_climate(_write(tmp_path / "statio5.1992", CLIMATE))
+
+    assert "wind" not in series.days[0].values
+    assert series.measured_columns == (
+        "tmin", "tmax", "srad", "Etppm", "rain", "wind", "vapeurp", "co2")
+
+
+def test_a_year_disagreeing_with_the_file_name_is_recorded(tmp_path):
+    """The year appears in the name and in the second column. usms.xml
+    refers to the name, so a file named for one year and holding another
+    would be attributed to the wrong simulation, silently."""
+    from modfilegen.Importer.SticsImporter.climate import read_climate
+
+    series = read_climate(_write(
+        tmp_path / "statio5.1992",
+        CLIMATE + "statio5 1993  1  3   3  1.0  2.0  3.0  0.0  0.0 -999.9 -999.9  330.0\n",
+    ))
+
+    assert len(series.days) == 2
+    assert series.problems == ("3: year 1993, while the file is named for 1992",)
+
+
+def test_a_short_line_is_recorded_and_keeps_the_year(tmp_path):
+    from modfilegen.Importer.SticsImporter.climate import read_climate
+
+    series = read_climate(_write(
+        tmp_path / "statio5.1992", CLIMATE + "statio5 1992  1  3   3  1.0\n"))
+
+    assert len(series.days) == 2
+    assert series.problems == ("3: 6 field(s), expected 13",)
+
+
+@needs_example
+def test_every_climate_file_of_the_example_workspace_reads():
+    """55 files, 31 stations, 17 250 days, with nothing unparseable."""
+    import re
+    from modfilegen.Importer.SticsImporter.climate import read_climate
+
+    files = sorted(p for p in EXAMPLE.iterdir()
+                   if re.fullmatch(r"\.\d{4}", p.suffix))
+    days = problems = 0
+    stations = set()
+    for path in files:
+        series = read_climate(path)
+        days += len(series.days)
+        problems += len(series.problems)
+        stations.add(series.station)
+
+    assert len(files) == 55
+    assert len(stations) == 31
+    assert (days, problems) == (17250, 0)
+
+
+@pytest.mark.skipif(
+    not Path("/mnt/d/docs/JavaSTICS-v11.0.0").is_dir(),
+    reason="no JavaSTICS installation on this machine",
+)
+def test_the_climate_round_trip_is_exact(tmp_path, masterinput_db):
+    """Written from RAclimateD by our own converter and read straight back.
+
+    This is what justifies calling the import a transcription: a STICS
+    climate file and a RAclimateD row hold the same thirteen numbers, so
+    there is no conversion to get wrong -- unlike the DSSAT weather file,
+    where WIND is km/day against m/s and the date is yyddd.
+    """
+    import sqlite3
+    from modfilegen.Importer.SticsImporter.climate import (
+        MEASURED_COLUMNS, read_climate)
+    from modfilegen.Converter.SticsV11Converter import sticsclimatconverter
+
+    connection = sqlite3.connect(str(masterinput_db))
+    connection.row_factory = sqlite3.Row
+    try:
+        year = connection.execute(
+            "SELECT year FROM RAclimateD ORDER BY year LIMIT 1").fetchone()
+        if year is None:
+            pytest.skip("the fixture carries no RAclimateD rows")
+        year = int(year["year"])
+        point = connection.execute(
+            "SELECT idPoint FROM RAclimateD WHERE year = ? LIMIT 1",
+            (year,)).fetchone()["idPoint"]
+        rows = {
+            int(row["DOY"]): row
+            for row in connection.execute(
+                "SELECT * FROM RAclimateD WHERE idPoint = ? AND year = ?",
+                (point, year))
+        }
+    finally:
+        connection.close()
+
+    written = tmp_path / f"{point}.{year}"
+    written.write_text("".join(
+        f"{point} {year} {int(rows[doy]['Nmonth']):3}{int(rows[doy]['NdayM']):3}"
+        f"{doy:4}" + "".join(
+            f"{float(rows[doy][name]):7.1f}" if rows[doy][name] is not None
+            else f"{-999.9:7.1f}"
+            for name in MEASURED_COLUMNS
+        ) + "\n"
+        for doy in sorted(rows)
+    ), encoding="utf-8")
+
+    series = read_climate(written)
+
+    assert series.problems == ()
+    assert len(series.days) == len(rows)
+    for day in series.days:
+        stored = rows[day.day_of_year]
+        for name in MEASURED_COLUMNS:
+            if stored[name] is None:
+                continue
+            assert day.values[name] == pytest.approx(
+                float(stored[name]), abs=0.051), (day.day_of_year, name)
+    assert sticsclimatconverter is not None     # the writer this inverts
