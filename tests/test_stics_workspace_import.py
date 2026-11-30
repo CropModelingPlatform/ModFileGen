@@ -436,3 +436,143 @@ def test_the_climate_round_trip_is_exact(tmp_path, masterinput_db):
             assert day.values[name] == pytest.approx(
                 float(stored[name]), abs=0.051), (day.day_of_year, name)
     assert sticsclimatconverter is not None     # the writer this inverts
+
+
+# --- the soils -------------------------------------------------------------
+
+
+SOLS = """<?xml version="1.0" encoding="UTF-8"?>
+<sols version="11.0">
+  <sol nom="solcanne">
+    <param format="real" max="60.0" min="0.0" nom="argi">30.2</param>
+    <param format="real" max="0.5" min="0.05" nom="norg">0.2700</param>
+    <param format="real" max="9.0" min="4.0" nom="pH">7.0000</param>
+    <param format="real" max="0.6" min="0.05" nom="albedo">0.1700</param>
+    <param format="real" max="1000.0" min="10.0" nom="obstarac">200.0000</param>
+    <param format="real" max="20.0" min="8.0" nom="CsurNsol">9.0</param>
+    <param format="real" max="50.0" min="0.0" nom="q0">12.0000</param>
+    <option choix="2" nom="pebbles"><choix code="1" nom="yes"/><choix code="2" nom="no"/></option>
+    <tableau_entete nb_colonnes="8"><colonne nom="epc"/></tableau_entete>
+    <tableau nb_colonnes="8" nom="layer 1">
+      <colonne nom="epc">20.00</colonne><colonne nom="HCCF">46.80</colonne>
+      <colonne nom="HMINF">26.20</colonne><colonne nom="DAF">1.08</colonne>
+      <colonne nom="cailloux">0.00</colonne><colonne nom="typecailloux">1</colonne>
+      <colonne nom="infil">50.00</colonne><colonne nom="epd">10</colonne>
+    </tableau>
+    <tableau nb_colonnes="8" nom="layer 2">
+      <colonne nom="epc">30.00</colonne><colonne nom="HCCF">40.00</colonne>
+      <colonne nom="HMINF">20.00</colonne><colonne nom="DAF">1.50</colonne>
+      <colonne nom="cailloux">5.00</colonne><colonne nom="typecailloux">1</colonne>
+      <colonne nom="infil">50.00</colonne><colonne nom="epd">10</colonne>
+    </tableau>
+    <tableau nb_colonnes="8" nom="layer 3">
+      <colonne nom="epc">0.00</colonne><colonne nom="HCCF">0.00</colonne>
+      <colonne nom="HMINF">0.00</colonne><colonne nom="DAF">0.00</colonne>
+      <colonne nom="cailloux">0.00</colonne><colonne nom="typecailloux">1</colonne>
+      <colonne nom="infil">50.00</colonne><colonne nom="epd">10</colonne>
+    </tableau>
+  </sol>
+</sols>
+"""
+
+
+@pytest.fixture
+def soils(tmp_path):
+    from modfilegen.Importer.SticsImporter.soil import read_soils
+
+    path = _write(tmp_path / "sols.xml", SOLS)
+    return read_soils(path)[0]
+
+
+def test_a_water_content_crosses_from_mass_to_volume(soils):
+    """STICS holds water per unit mass and MasterInput per unit volume, so
+    the inverse multiplies by the layer's own bulk density. Read straight
+    across, a field capacity would be wrong by 1.1 to 1.6."""
+    first, second = soils.layers
+
+    assert first.bulk_density == 1.08
+    assert first.field_capacity == pytest.approx(46.80 * 1.08)
+    assert first.wilting_point == pytest.approx(26.20 * 1.08)
+    assert second.field_capacity == pytest.approx(40.00 * 1.50)
+
+
+def test_the_cumulative_depths_are_built_from_the_thicknesses(soils):
+    """epc is a thickness; Lup and Ldown are what MasterInput stores and
+    the file does not give."""
+    assert [(l.number, l.upper, l.lower) for l in soils.layers] == [
+        (1, 0.0, 20.0), (2, 20.0, 50.0)]
+    assert soils.total_depth == 50.0
+    # obstarac is the rooting depth and cannot stand in for the profile's:
+    # a soil may be deeper than roots reach.
+    assert soils.measured["SoilRDepth"] == 200.0
+
+
+def test_an_unused_layer_row_is_padding_and_not_a_layer(soils):
+    """A soil with fewer than five layers still carries five rows, the
+    unused ones at 0.00 -- the same shape as a single-crop USM's second
+    plante block."""
+    assert len(soils.layers) == 2
+
+
+def test_carbon_comes_back_as_a_product_of_the_ratio(soils):
+    """Carbon is not written as such: the file carries C:N and the
+    nitrogen stock, so carbon is their product."""
+    assert soils.carbon_nitrogen_ratio == 9.0
+    assert soils.organic_carbon == pytest.approx(9.0 * 0.27)
+
+
+def test_a_ratio_the_file_declares_impossible_is_an_absence(tmp_path):
+    """A STICS file uses a value outside a parameter's own bounds to mean
+    "never entered", and 36 of the 38 soils of JavaSTICS' example carry
+    CsurNsol 0.0000 against its declared min of 8. Four of them declare
+    no bounds at all, so a ratio of zero is refused on its own terms too:
+    a quotient of two positive masses cannot be zero."""
+    from modfilegen.Importer.SticsImporter.soil import read_soils
+
+    bounded = read_soils(_write(tmp_path / "a.xml", SOLS.replace(
+        'nom="CsurNsol">9.0', 'nom="CsurNsol">0.0000')))[0]
+    unbounded = read_soils(_write(tmp_path / "b.xml", SOLS.replace(
+        '<param format="real" max="20.0" min="8.0" nom="CsurNsol">9.0</param>',
+        '<param nom="CsurNsol">0.0000</param>')))[0]
+
+    for soil in (bounded, unbounded):
+        assert soil.carbon_nitrogen_ratio is None
+        assert soil.organic_carbon is None
+
+
+def test_a_model_default_is_kept_apart_from_a_measurement(soils):
+    """q0 and the rest come from the ModelsDictionary when the file is
+    written, so storing them as data would turn a model default into
+    something the soil was measured to have."""
+    assert "q0" in soils.model_parameters
+    assert "q0" not in soils.measured
+    assert set(soils.measured) == {
+        "clay", "OrganicNStock", "pH", "albedo", "SoilRDepth"}
+    assert soils.options["pebbles"] == "2"
+
+
+def test_a_soil_a_usm_names_is_found_or_refused_by_name(tmp_path):
+    from modfilegen.Importer.SticsImporter.soil import find_soil
+
+    path = _write(tmp_path / "sols.xml", SOLS)
+
+    assert find_soil("solcanne", path).name == "solcanne"
+    with pytest.raises(ValueError, match="no soil named 'solmais'"):
+        find_soil("solmais", path)
+
+
+@needs_example
+def test_every_soil_of_the_example_workspace_reads():
+    """38 soils, 1 to 5 layers each, and 3 with a usable C:N ratio."""
+    from modfilegen.Importer.SticsImporter.soil import read_soils
+
+    found = read_soils(EXAMPLE / "sols.xml")
+
+    assert len(found) == 38
+    assert sum(len(soil.problems) for soil in found) == 0
+    assert sorted({len(soil.layers) for soil in found}) == [1, 2, 3, 4, 5]
+    with_ratio = [soil.name for soil in found
+                  if soil.carbon_nitrogen_ratio is not None]
+    assert with_ratio == ["A13_SC", "A12RA_SC", "Miscanthus"]
+    assert all(soil.organic_carbon is None for soil in found
+               if soil.name not in with_ratio)
