@@ -1,6 +1,8 @@
 # Handover: the `cross-platform` branch
 
-> **Current import policy (2026-11-29):** `import_experiment` and
+> **Current import policy (2026-11-30):** `agriscale import` takes
+> `--model dssat|stics`; the STICS half reads an XML workspace. For
+> DSSAT, `import_experiment` and
 > `agriscale import` replace the destination's experiment data and previous
 > outputs with the selected experiment only. Cleanup and insertion are atomic;
 > dry runs and failed imports preserve previous data. `Models` and `SoilTypes`
@@ -425,12 +427,83 @@ the migration. The sources are CSV under `src/modfilegen/data_fixtures`; the
 provenance table is `tests/fixtures/README.md`. After a change, regenerate
 the self-test digests with `modfilegen.selftest.write_reference()`.
 
+## The STICS XML import, and what it leaves for `agriscale run`
+
+Added after the DSSAT import and finished on 2026-11-30. One command now
+imports both models: `agriscale import <source> --model dssat|stics`.
+For STICS the source is the directory holding `usms.xml`, which is the
+only file that lists a workspace's units.
+
+`src/modfilegen/Importer/SticsImporter/` holds one reader per file kind:
+`workspace.py` (`usms.xml`), `climate.py` (`<station>.<year>`),
+`soil.py` (`sols.xml`), `initial.py` (`*_ini.xml`), `technical.py`
+(`*_tec.xml`), `station.py` (`*_sta.xml`), `plant.py` (`*_plt.xml`),
+`parameters.py` (the three constructions three of those four share),
+`identity.py` and `mapping.py`. JavaSTICS' `example` workspace imports
+whole: 48 USMs, 49 crop-seasons, 388 irrigations, 2074 series
+observations and 4 phenology observations.
+
+Four things to know before touching it, each one a decision rather than
+an accident:
+
+- **Every conversion inverts a writer**, never a reading of the STICS
+  documentation. `HCCF`/`HMINF` are gravimetric against volumetric
+  `Wfc`/`Wwp`; `Hinitf` is gravimetric against `WStockinit`, a percentage
+  of the layer's available water, which is why reading the initial
+  conditions needs the soil; carbon is `CsurNsol` times the nitrogen
+  stock; and a climate file needs no conversion at all, every one of its
+  thirteen columns having a `RAclimateD` column of the same name. If a
+  value looks wrong, read the matching converter under
+  `Converter/SticsV11Converter/` before reading anything else.
+- **A STICS file says "not set" by going outside a parameter's own
+  declared bounds**, and `Block.within_bounds()` is the general form of
+  it. `CsurNsol` declares `min="8.0"` and 36 of 38 soils carry `0.0000`;
+  `iplt0` declares `max="731"` and 11 technical files carry `999`.
+  Reading either at face value writes a measurement where there was an
+  absence.
+- **The successive chaining is in no file** and is named with
+  `--successive A,B,C`. It is not inferable: JavaSTICS' own successive
+  demo and the ten independent Miscanthus years have the same signature.
+  An intercrop, by contrast, is in the file and needs no naming.
+- **Observations are two tables on purpose.** A phenology observation's
+  value *is* a date; a series observation is a value *at* a date. Which
+  is which is settled by the unit and never the name: `inns` and
+  `innsenes` look like stages and are nitrogen stress indices.
+
+### The one thing between this and `agriscale run`
+
+An imported STICS workspace cannot yet be exported faithfully if it holds
+a season STICS never sows. The export rebuilds an operation's date as
+`sowingdate + offset`, and such a season stores a null `sowingdate`. The
+import keeps the operations anyway, counted from the window's own first
+day, because dropping them cost 207 irrigations of the Miscanthus years
+before a test caught it — so the information is in the database and only
+the way out is missing.
+
+**The same question was already settled once**, for a DSSAT fallow:
+`DHarvest` carries the harvest's own day of year when `sowingdate` is
+null, and `dssatxconverter`'s harvest writer reads that distinction. The
+STICS side needs the same decision for `DIrrigation`, `Dferti` and
+`DSTill`. It is the first thing to settle on returning to `agriscale
+run`, and `TODO.md` carries it under "A sowing-less season's operations
+have no calendar date on the way back out".
+
+Two smaller gaps, both recorded: the technical file's `cutting` and
+`thinning` families are read and not mapped, MasterInput having no table
+for a mowing; and `agriscale run --model stics` has never been pointed at
+an imported workspace, only at the fixture.
+
 ## Where to go next
 
 `TODO.md` has 49 open items. The ones that matter, in the order I would take
 them:
 
-0. **The import level**, which is the direction the work has turned towards:
+0. **Point `agriscale run --model stics` at an imported workspace.** The
+   import is finished and has never been run from. Blocked on one
+   decision, the sowing-less season above, and worth taking first because
+   it is the whole point of importing: build a `MasterInput` from a real
+   workspace, export, run, and compare the two runs.
+1. **The import level**, which is the direction the work has turned towards:
    take a real model experiment, build a `MasterInput` from it, export, run,
    and compare the two runs' output variables. It is the only test that
    would have caught every DSSAT defect found on this branch, and the corpus
@@ -440,24 +513,24 @@ them:
    the export to the override tables first, because an import that writes
    overrides the export ignores would compare as a difference, and the
    difference would be ours.
-1. **A generation-only mode.** The converters write a simulation's files and
+2. **A generation-only mode.** The converters write a simulation's files and
    start the engine in the same loop, so there is no way to generate without
    an engine. `agriscale selftest` cannot check generated files, and CI
    cannot run on a machine with no model. This is also where the weather
    cache pays, since no engine time hides it.
-2. **CI matrix `windows-latest` / `macos-latest`.** macOS has never been
+3. **CI matrix `windows-latest` / `macos-latest`.** macOS has never been
    tested by anyone. Blocked on two known things: `test_celsiusconverter`
    mutates `tests/data/CelsiusV3nov17_dataArise.db`, and that same test
    cannot fail — the CELSIUS v3 converter catches every exception and prints.
-3. **Windows `MAX_PATH`.** Measure the longest path before generating and
+4. **Windows `MAX_PATH`.** Measure the longest path before generating and
    refuse with the overflow in figures. `--temp` already lets a caller
    shorten it by hand; `--delete-intermediate` is the switch that exercises
    the file-lock case.
-4. **PyPI.** Both artefacts build and pass `twine check`; the distribution
+5. **PyPI.** Both artefacts build and pass `twine check`; the distribution
    is named `agriscale` while the import package stays `modfilegen`. The
    version is still 1.0.0 and a PyPI version is never rewritten, so settle
    1.0.0 or 1.1.0 first. The upload needs the maintainer's token.
-5. **The detailed soil path has no end-to-end coverage.** The fixture
+6. **The detailed soil path has no end-to-end coverage.** The fixture
    declares two `SoilLayers` rows for a soil whose `SoilOption` is `simple`,
    so they are never read. Setting it to `detailed` would exercise a path
    nothing tests — and an untested path is where the irrigation defect had

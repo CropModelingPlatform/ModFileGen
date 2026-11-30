@@ -2289,6 +2289,29 @@ should be moved to an issue while retaining a short link here.
   which model they belong to. `--models-dictionary` is required for DSSAT
   and refused by name when absent, rather than by argparse for both.
 
+- [ ] **A sowing-less season's operations have no calendar date on the way
+  back out.** The export rebuilds an operation's date as
+  `sowingdate + offset`, and a season STICS never sows -- `iplt0` 999 --
+  stores a null `sowingdate`, so the addition has nothing to start from.
+  It is not a corner case: 11 technical files of JavaSTICS' `example`
+  carry 999 and nine of them are the Miscanthus years, a perennial that
+  is irrigated all the same. The import keeps those operations, counted
+  from the window's own first day, rather than dropping 207 irrigations
+  in silence -- so the information is in the database and only the way
+  out is missing.
+
+  **The same question was settled once already**, for a DSSAT fallow:
+  `DHarvest` carries the harvest's own day of year when `sowingdate` is
+  null, and `dssatxconverter`'s harvest writer reads that distinction.
+  The STICS side needs the same decision for `DIrrigation`, `Dferti` and
+  `DSTill` -- most plainly, whether a null `sowingdate` means the offsets
+  count from the simulation's start day, which is what the import wrote
+  them against.
+
+  Until then an imported perennial exports its operations at the wrong
+  dates, or at none. Worth settling before `agriscale run` is pointed at
+  an imported STICS workspace, since it is the one thing between the two.
+
 - [ ] The technical file's `cutting` and `thinning` families are read and
   not mapped: MasterInput has no table for a mowing or a thinning. 10
   cutting operations in the example workspace.

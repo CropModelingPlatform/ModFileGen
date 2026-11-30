@@ -200,26 +200,32 @@ would report every file as changed.
 No manifest is written for a failed run. A partial listing that looks like a
 result is worse than none.
 
-Importing a DSSAT experiment
-----------------------------
+Importing an experiment
+-----------------------
 
-``agriscale import`` goes the other way: it reads a real DSSAT experiment
-into a ``MasterInput`` database, so that the export can regenerate it and
-the two runs can be compared. **No model engine is needed** -- it reads
-files and writes rows -- so it is the one command that works on a
-locked-down machine before anything has been installed.
+``agriscale import`` goes the other way: it reads a real experiment into a
+``MasterInput`` database, so that the export can regenerate it and the two
+runs can be compared. **No model engine is needed** -- it reads files and
+writes rows -- so it is the one command that works on a locked-down
+machine before anything has been installed.
+
+``--model`` says whose files these are, and what the source is follows
+from it: for DSSAT one X file, for STICS a whole XML workspace.
+
+DSSAT
+~~~~~
 
 .. code-block:: bat
 
     agriscale fixture --out data
-    agriscale import C:\DSSAT48\Maize\BRPI0202.MZX ^
+    agriscale import C:\DSSAT48\Maize\BRPI0202.MZX --model dssat ^
         --master-input data\masterinput.db ^
         --models-dictionary data\modelsdictionary.db ^
         --ledger BRPI0202.jsonl
 
 .. code-block:: bash
 
-    agriscale import ~/dssat-csm-data/Maize/BRPI0202.MZX \
+    agriscale import ~/dssat-csm-data/Maize/BRPI0202.MZX --model dssat \
         --master-input data/masterinput.db \
         --models-dictionary data/modelsdictionary.db \
         --ledger BRPI0202.jsonl
@@ -228,6 +234,59 @@ The soil and the weather come from ``Soil/`` and ``Weather/`` beside the
 crop directory, which is the layout DSSAT itself installs -- so a DSSAT
 installation needs no extra download. ``--soil`` and ``--weather`` point
 elsewhere when they are elsewhere.
+
+STICS
+~~~~~
+
+The source is the directory holding ``usms.xml``, which is the only file
+that lists a workspace's simulation units. Each one names its soil out of
+``sols.xml``, its initialisation, its station, its daily climates and one
+technical and observation file per plant.
+
+.. code-block:: bash
+
+    agriscale import ~/JavaSTICS-v11.0.0/example --model stics \
+        --master-input data/masterinput.db
+
+``--models-dictionary`` is not read: a STICS workspace states its own
+parameters. The ``*_plt.xml`` files usually live in the installation's
+``plant/`` directory rather than in the workspace, which is searched by
+default and which ``--plants`` names when it is elsewhere. ``--usm``
+imports one unit instead of all of them, repeatably.
+
+**Every USM is imported as one simulation of one season**, because the
+chaining a rotation needs is in no file of a workspace: ``usms.xml`` has
+no ``codesuite`` -- the text form has one and the XML form dropped it --
+and nothing else records it. Nor can it be inferred: the three units of
+JavaSTICS' own successive demo share a soil and a station over
+consecutive years, and so do ``Miscanthus_2006`` through
+``Miscanthus_2015``, which are ten independent simulations of a
+perennial.
+
+So a succession is **named**:
+
+.. code-block:: bash
+
+    agriscale import ~/JavaSTICS-v11.0.0/example --model stics \
+        --master-input data/masterinput.db \
+        --successive demo_Wheat1,demo_BareSoil2,demo_maize3
+
+That makes one management of three ``SeasonOrder`` rows and one
+simulation spanning them, with ``SeasonYearOffset`` counted from the
+first season's climate year. The chain is checked before anything is
+imported -- one soil, one station, years that advance -- and refused by
+name when it cannot hold, because a chain that cannot hold is a mistake
+in the request and not a defect in the data. ``--successive`` is
+repeatable, and a unit named in one is not also imported on its own.
+
+An intercrop needs no naming: it *is* in the file, as a second
+``<plante>``, and becomes a second ``PlantOrder`` of the same season.
+
+Observations arrive in two tables, because the two are different in
+kind. A phenology observation's value **is** a date -- ``ilevs 128``
+reads "emerged on day 128" -- and goes to ``PhenologyObs``; a series
+observation is a value **at** a date, sometimes one per soil layer, and
+goes to ``ObservationSeries``.
 
 What it prints
 ~~~~~~~~~~~~~~
