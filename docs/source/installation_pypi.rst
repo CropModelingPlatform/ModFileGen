@@ -25,6 +25,11 @@ intact, which is better learnt now than three hours later through a wrong
 result. The digest covers the rows, not the file: SQLite files are not
 reproducible, as page order and library version show through.
 
+A mismatch names the tables it is in, with the row count found and the row
+count expected, so a source file that arrived truncated does not look like
+a value that changed. The report also names the Python, the platform and
+the SQLite version that built the databases.
+
 **This platform.** One check per defect the cross-platform work fixed:
 text files written as UTF-8 with LF whatever the locale, paths split into
 components whatever the separator, APSIM dates written as month names rather
@@ -54,6 +59,37 @@ developer database.
 
 A simulation then needs an engine, which :doc:`engines` explains how to
 obtain, and :doc:`command_line` how to point at.
+
+Paths on Windows, and the backslash
+-----------------------------------
+
+In Git Bash, MSYS and every Unix shell, a backslash escapes the next
+character. An unquoted Windows path therefore loses its separators before
+any program sees it:
+
+.. code-block:: bash
+
+    agriscale selftest --out C:\Users\mid\out     # arrives as C:Usersmidout
+
+``C:Usersmidout`` is a legal *drive-relative* path on Windows, so nothing
+refuses it and the output lands beside whatever the current directory
+happens to be on drive C:. The command now recognises that shape and stops
+with an explanation rather than writing somewhere unexpected. Write the
+path in one of these ways instead:
+
+.. code-block:: bash
+
+    agriscale selftest --out 'C:\Users\mid\out'   # quoted
+    agriscale selftest --out C:/Users/mid/out      # forward slashes
+    agriscale selftest --out /c/Users/mid/out      # the shell's own spelling
+
+A path can also be damaged in a way nothing can detect: ``data\out``
+becomes ``dataout``, with no drive letter to go on. For that reason
+``selftest --out`` and ``fixture --out`` print the directory they actually
+wrote to, resolved in full.
+
+PowerShell and ``cmd`` do not treat the backslash this way, and neither
+does a path given in a ``--config`` file.
 
 What the self-test does not do
 ------------------------------

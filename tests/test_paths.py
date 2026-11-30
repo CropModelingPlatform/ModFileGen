@@ -76,3 +76,55 @@ def test_no_converter_splits_a_path_on_the_separator():
         "split on a path separator; use modfilegen.paths.path_parts:\n"
         + "\n".join(offenders)
     )
+
+
+# --- a path the shell damaged before Python saw it ------------------------
+
+
+def test_a_windows_path_typed_in_git_bash_is_recognised():
+    """What the first Git Bash install hit: ``--out C:\\Users\\mid\\out``
+    reaches Python as ``C:Usersmidout``, which Windows accepts as a
+    drive-relative path, so the output lands somewhere else in silence."""
+    reason = paths.shell_ate_the_separators("C:Usersmidout")
+
+    assert reason is not None
+    assert "C:Usersmidout" in reason
+    assert "C:/Users/..." in reason      # how to write it instead
+    assert "/c/Users/..." in reason
+
+
+@pytest.mark.parametrize("value", [
+    "C:/Users/mid/out", "C:\\Users\\mid\\out", "C:", "C:\\", "C:/",
+    "/home/mid/out", "data", "out/runs", "stics", "v48", "4", "",
+])
+def test_a_usable_value_is_left_alone(value):
+    """The check sees every parsed value, so a false positive would
+    refuse a model name or a version."""
+    assert paths.shell_ate_the_separators(value) is None
+
+
+def test_every_option_is_checked_not_a_list_of_them():
+    """A list of the options that hold paths is a list to forget the next
+    time one is added."""
+    import argparse
+
+    parsed = argparse.Namespace(
+        out="C:Usersmidout", model="stics", threads=4, sources=["D:Dataone"],
+        master_input=None, flag=True,
+    )
+
+    problems = dict(paths.check_arguments(parsed))
+
+    assert set(problems) == {"out", "sources"}
+
+
+def test_the_command_refuses_before_writing_anything(capsys, tmp_path):
+    from modfilegen import cli
+
+    status = cli.main(["selftest", "--out", "C:Usersmidout"])
+
+    assert status == 2
+    captured = capsys.readouterr()
+    assert "--out" in captured.err
+    assert "the shell removed" in captured.err
+    assert not list(tmp_path.iterdir())

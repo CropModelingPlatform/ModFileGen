@@ -84,6 +84,100 @@ def test_a_changed_row_changes_the_digest(tmp_path):
     assert selftest.content_digest(database) != before
 
 
+# --- saying where a difference is -----------------------------------------
+
+
+def test_the_reference_covers_every_table(tmp_path):
+    """A per-table digest missing from the reference is a table whose
+    difference the report could only call "the fixture is wrong"."""
+    built = selftest.build_the_fixture(tmp_path)
+    reference = selftest.reference_tables()
+
+    assert reference, "the per-table reference must ship too"
+    for name, path in built.items():
+        assert set(selftest.table_digests(path)) == set(reference[name])
+
+
+def test_each_table_digest_matches_what_ships(tmp_path):
+    built = selftest.build_the_fixture(tmp_path)
+    reference = selftest.reference_tables()
+
+    for name, path in built.items():
+        for table, (digest, rows) in selftest.table_digests(path).items():
+            assert (digest, rows) == reference[name][table], f"{name}/{table}"
+
+
+def test_a_short_table_is_named_with_both_row_counts(tmp_path):
+    """The accident this distinguishes: a source file that arrived
+    truncated, which otherwise looks exactly like a changed value."""
+    import sqlite3
+
+    database = selftest.build_the_fixture(tmp_path)["masterinput"]
+    reference = selftest.reference_tables()["masterinput"]
+    before = reference["SimUnitList"][1]
+    connection = sqlite3.connect(database)
+    connection.execute("DELETE FROM SimUnitList WHERE rowid = 1")
+    connection.commit()
+    connection.close()
+
+    lines = selftest.explain_difference(database, reference)
+
+    assert any(
+        f"SimUnitList: {before - 1} rows here, {before} expected" in line
+        for line in lines
+    ), lines
+
+
+def test_a_changed_value_is_named_as_such(tmp_path):
+    import sqlite3
+
+    database = selftest.build_the_fixture(tmp_path)["masterinput"]
+    connection = sqlite3.connect(database)
+    connection.execute("UPDATE SimUnitList SET StartDay = StartDay + 1")
+    connection.commit()
+    connection.close()
+
+    lines = selftest.explain_difference(
+        database, selftest.reference_tables()["masterinput"]
+    )
+
+    assert any("same count, different values" in line for line in lines)
+    assert any(line.startswith("SimUnitList:") for line in lines)
+
+
+def test_an_intact_fixture_has_nothing_to_explain(tmp_path):
+    database = selftest.build_the_fixture(tmp_path)["masterinput"]
+
+    lines = selftest.explain_difference(
+        database, selftest.reference_tables()["masterinput"]
+    )
+
+    assert lines == [
+        "every table matches, so the difference is in the set of tables"
+        " or their column order"
+    ]
+
+
+def test_the_report_names_the_table_not_just_the_fixture(tmp_path, monkeypatch):
+    """What the CI failure this was written for could not say."""
+    import sqlite3
+
+    def truncated(directory):
+        built = original(directory)
+        connection = sqlite3.connect(built["masterinput"])
+        connection.execute("DELETE FROM SimUnitList")
+        connection.commit()
+        connection.close()
+        return built
+
+    original = selftest.build_the_fixture
+    monkeypatch.setattr(selftest, "build_the_fixture", truncated)
+    stream = io.StringIO()
+
+    assert selftest.run(stream, tmp_path) == 1
+    assert "SimUnitList: 0 rows here," in stream.getvalue()
+
+
 # --- the platform checks --------------------------------------------------
 
 
@@ -112,6 +206,27 @@ def test_a_sound_installation_reports_zero(tmp_path):
 
     assert status == 0
     assert "This installation is sound" in stream.getvalue()
+
+
+def test_the_report_says_where_it_kept_the_fixture(tmp_path):
+    """A path can be damaged in ways nothing can detect -- Git Bash turns
+    ``data\\out`` into ``dataout`` with no drive letter to go on -- so the
+    report names the directory the files actually went to."""
+    stream = io.StringIO()
+
+    selftest.run(stream, tmp_path / "kept")
+
+    assert f"kept in {(tmp_path / 'kept').resolve()}" in stream.getvalue()
+
+
+def test_a_temporary_run_claims_no_directory(tmp_path):
+    """Without --out there is nothing to keep, and naming a temporary
+    directory that is already gone would be a lie."""
+    stream = io.StringIO()
+
+    selftest.run(stream)
+
+    assert "kept in" not in stream.getvalue()
 
 
 def test_a_missing_engine_is_not_a_failure(tmp_path, monkeypatch):

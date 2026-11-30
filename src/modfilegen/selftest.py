@@ -13,7 +13,9 @@ what CI will run.
 """
 
 import hashlib
+import platform
 import sqlite3
+import sys
 import tempfile
 from pathlib import Path
 
@@ -23,6 +25,34 @@ from modfilegen import engines, fixtures, paths, text_files
 #: learns the data arrived intact rather than discovering it three hours
 #: later through a wrong result.
 REFERENCE = fixtures.SOURCES_DIR / "reference.sha256"
+
+
+def _tables_of(connection):
+    return [
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        )
+    ]
+
+
+def _table_bytes(connection, table):
+    """The bytes one table contributes to a digest: header, then rows.
+
+    One generator feeds both the whole-database digest and the per-table
+    ones, so a per-table digest can never disagree with the total about
+    what it covers.
+    """
+    columns = [
+        row[1] for row in connection.execute(f"PRAGMA table_info([{table}])")
+    ]
+    order = ", ".join(f"[{name}]" for name in columns)
+    yield (", ".join(columns) + "\n").encode("utf-8")
+    for row in connection.execute(
+        f"SELECT * FROM [{table}] ORDER BY {order}" if columns
+        else f"SELECT * FROM [{table}]"
+    ):
+        yield (repr(row) + "\n").encode("utf-8")
 
 
 def content_digest(database):
@@ -35,29 +65,75 @@ def content_digest(database):
     digest = hashlib.sha256()
     connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
     try:
-        tables = [
-            row[0]
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-                " ORDER BY name"
-            )
-        ]
-        for table in tables:
+        for table in _tables_of(connection):
             digest.update(f"\n[{table}]\n".encode("utf-8"))
-            columns = [
-                row[1]
-                for row in connection.execute(f"PRAGMA table_info([{table}])")
-            ]
-            order = ", ".join(f"[{name}]" for name in columns)
-            digest.update((", ".join(columns) + "\n").encode("utf-8"))
-            for row in connection.execute(
-                f"SELECT * FROM [{table}] ORDER BY {order}" if columns
-                else f"SELECT * FROM [{table}]"
-            ):
-                digest.update((repr(row) + "\n").encode("utf-8"))
+            for chunk in _table_bytes(connection, table):
+                digest.update(chunk)
     finally:
         connection.close()
     return digest.hexdigest()
+
+
+def table_digests(database):
+    """``{table: (digest, rows)}``, so a mismatch can say *where*.
+
+    A whole-database digest that differs tells a student nothing they can
+    act on. The same digest taken per table turns "the fixture is wrong"
+    into "this table holds a different number of rows than it should",
+    which is the first fact worth having.
+    """
+    found = {}
+    connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+    try:
+        for table in _tables_of(connection):
+            digest = hashlib.sha256()
+            rows = -1  # the header chunk is not a row
+            for chunk in _table_bytes(connection, table):
+                digest.update(chunk)
+                rows += 1
+            found[table] = (digest.hexdigest(), rows)
+    finally:
+        connection.close()
+    return found
+
+
+#: How many differing tables the report names before summarising the rest.
+NAMED_TABLES = 6
+
+
+def explain_difference(database, expected):
+    """Lines saying which tables differ, and how.
+
+    "The fixture does not match" is not something a student can act on.
+    A missing table, a table with the wrong number of rows and a table
+    whose values differ are three different accidents -- a source file
+    that did not arrive, a truncated one, and a real change -- and the
+    report should not make them look alike.
+    """
+    if not expected:
+        return ["no per-table reference to compare against"]
+    built = table_digests(database)
+    differing = []
+    for table in sorted(set(built) | set(expected)):
+        if table not in built:
+            differing.append(f"{table}: missing here, {expected[table][1]} rows expected")
+        elif table not in expected:
+            differing.append(f"{table}: present here ({built[table][1]} rows), not in the reference")
+        elif built[table][0] != expected[table][0]:
+            rows, wanted = built[table][1], expected[table][1]
+            if rows != wanted:
+                differing.append(f"{table}: {rows} rows here, {wanted} expected")
+            else:
+                differing.append(f"{table}: {rows} rows, same count, different values")
+    if not differing:
+        return ["every table matches, so the difference is in the set of"
+                " tables or their column order"]
+    lines = differing[:NAMED_TABLES]
+    if len(differing) > NAMED_TABLES:
+        lines.append(f"... and {len(differing) - NAMED_TABLES} more tables")
+    total = len(set(built) | set(expected))
+    lines.append(f"{total - len(differing)} of {total} tables match")
+    return lines
 
 
 def build_the_fixture(directory):
@@ -70,16 +146,43 @@ def build_the_fixture(directory):
     return built
 
 
-def reference_digests():
+def _reference_lines():
+    """``(name, digest, rows)`` for every entry of the reference file.
+
+    A line is ``<digest>  <fixture>`` for a whole database, or
+    ``<digest>  <fixture>/<table>  <rows>`` for one of its tables. The
+    table lines were added later and an older file simply has none, so
+    the report degrades to "it differs" rather than refusing to run.
+    """
     if not REFERENCE.is_file():
-        return {}
-    digests = {}
+        return
     for line in REFERENCE.read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.startswith("#"):
             continue
-        digest, _, name = line.partition("  ")
-        digests[name.strip()] = digest.strip()
-    return digests
+        fields = line.split()
+        if len(fields) == 2:
+            yield fields[1], fields[0], None
+        elif len(fields) == 3:
+            yield fields[1], fields[0], int(fields[2])
+
+
+def reference_digests():
+    """The digest of each packaged database, by fixture name."""
+    return {
+        name: digest
+        for name, digest, _ in _reference_lines() if "/" not in name
+    }
+
+
+def reference_tables():
+    """``{fixture: {table: (digest, rows)}}``."""
+    tables = {}
+    for name, digest, rows in _reference_lines():
+        if "/" not in name:
+            continue
+        fixture, _, table = name.partition("/")
+        tables.setdefault(fixture, {})[table] = (digest, rows)
+    return tables
 
 
 def write_reference(directory=None):
@@ -91,10 +194,14 @@ def write_reference(directory=None):
             "# Regenerate with modfilegen.selftest.write_reference after a",
             "# documented fixture migration.",
         ]
-        lines += [
-            f"{content_digest(path)}  {name}"
-            for name, path in sorted(built.items())
-        ]
+        for name, path in sorted(built.items()):
+            lines.append(f"{content_digest(path)}  {name}")
+        lines.append("")
+        lines.append("# Per table, so that a mismatch can name where it is:")
+        lines.append("# <digest>  <fixture>/<table>  <rows>")
+        for name, path in sorted(built.items()):
+            for table, (digest, rows) in sorted(table_digests(path).items()):
+                lines.append(f"{digest}  {name}/{table}  {rows}")
     REFERENCE.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return REFERENCE
 
@@ -177,7 +284,14 @@ def run(stream, directory=None):
         workspace.mkdir(parents=True, exist_ok=True)
 
         stream.write("The packaged fixture\n")
+        if directory is not None:
+            # Said in full, and resolved. A path typed in a shell that ate
+            # its separators is still a path: naming where the files
+            # actually went is what turns "the output is wrong" into a
+            # fact the reader can check.
+            stream.write(f"  kept in {workspace.resolve()}\n")
         expected = reference_digests()
+        expected_tables = reference_tables()
         try:
             built = build_the_fixture(workspace)
         except Exception as error:
@@ -191,9 +305,19 @@ def run(stream, directory=None):
                 stream.write(f"  {name}: built and matches\n")
             else:
                 stream.write(f"  {name}: built but DIFFERS from the reference\n")
+                for line in explain_difference(path, expected_tables.get(name)):
+                    stream.write(f"    {line}\n")
                 problems.append(f"{name} does not match its shipped digest")
 
         stream.write("\nThis platform\n")
+        # Named because a digest that differs on one runner and not
+        # another is first of all a question about which libraries built
+        # it, and a report that does not say is a report that cannot be
+        # read from a CI log.
+        stream.write(
+            f"  python {platform.python_version()} on {sys.platform}"
+            f" ({platform.machine()}), sqlite {sqlite3.sqlite_version}\n"
+        )
         for what, reason in platform_checks(workspace):
             stream.write(f"  {what}: {'ok' if reason is None else reason}\n")
             if reason is not None:

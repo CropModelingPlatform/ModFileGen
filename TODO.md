@@ -1766,7 +1766,59 @@ and linked to an issue or pull request when one exists.
   prefetched soil data and generated soil-file content.
 - [ ] Add regression tests for default, computed, and explicit `q0` values.
 
+- [ ] **The packaged fixture's digest differs on some CI runners and the
+  report cannot say where.** `agriscale selftest` reported
+  `celsius_v32_template` and `masterinput` as differing from
+  `reference.sha256` while `modelsdictionary` matched, on macOS 3.9 --
+  and the Ubuntu jobs were red in the same run. Eliminated by
+  measurement, each from this machine: the reference is not stale (a
+  clean worktree at HEAD rebuilds all three digests identically); it is
+  not `PYTHONHASHSEED`; it is not the SQLite or Python version (the same
+  three digests come out of Python 3.8 with SQLite 3.31.1 and Python
+  3.12 with SQLite 3.53.4); it is not text-to-float conversion (all 1128
+  long decimals in the sources parse identically under both); it is not
+  CRLF (which moves `modelsdictionary` instead, and `.gitattributes`
+  pins `* text=auto eol=lf`); every source CSV is tracked and its name
+  matches its table's exactly, case included; and the schemas hold no
+  `CURRENT_TIMESTAMP`, `AUTOINCREMENT`, generated column or collation.
+
+  What remains is the data on disk in the runner, and the report could
+  not name a table. It now can: `reference.sha256` carries a digest and
+  a row count per table, and a mismatch prints which tables differ and
+  whether the row count differs with them -- a truncated source, a
+  missing one and a changed value no longer look alike. The report also
+  names the Python, platform, architecture and SQLite version that built
+  it. The next red run should identify the table; until it does the
+  cause is unknown.
+
+  **The digest check does not belong in the per-platform matrix.** It is
+  a release guard -- "the shipped sources build the shipped database" --
+  not a portability check, and blocking twelve jobs on it was a
+  convenience that cost a usable matrix. Move it to
+  `publish-to-pypi.yml` once the cause is known.
+
 ## Completed
+
+- [x] **A Windows path typed in Git Bash lost its separators and the output
+  went elsewhere, in silence.** A backslash escapes the next character in
+  Git Bash, MSYS and every Unix shell, so `--out C:\Users\mid\out`
+  reaches Python as `C:Usersmidout` -- which Windows accepts as a
+  *drive-relative* path, so nothing refused it and the files landed beside
+  the current directory on drive C:. The separators are gone before
+  `sys.argv` exists and cannot be recovered, so the command now recognises
+  the shape -- a drive letter followed by no separator -- and stops with
+  the three ways to write it instead. The check reads every parsed value of
+  every command rather than a list of the options that hold paths, since
+  no option legitimately takes that shape and a list is a thing to forget.
+  For the damage that cannot be detected -- `data\out` becoming `dataout`,
+  with no drive letter to go on -- `selftest --out` and `fixture --out` now
+  print the directory they actually wrote to, resolved in full. Reported
+  by the first person to install agriscale from Git Bash.
+
+- [x] Fix the APSIM CI diagnostics when output directories are absent:
+  preserve the preceding failure, guard directory inspection, avoid SIGPIPE
+  in sampled listings, install the package dependencies plus pytest, and
+  remove post-upload cleanup that could fail on an empty directory.
 
 - [x] Expose the existing STICS v9-to-v11 cultivar conversion as
   `agriscale convert-stics-cultivars`, with a v11 template, multiple source

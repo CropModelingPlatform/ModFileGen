@@ -255,7 +255,10 @@ def write_demo(directory, stream=None):
     still run something. This is the one command between a pip install and a
     simulation.
     """
-    directory = Path(directory)
+    # Resolved, so that the paths printed below are the ones a reader can
+    # paste back -- including when the shell removed the separators of a
+    # Windows path and the files are not where they were asked for.
+    directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     built = {}
     for name, (_, build, sources) in sorted(FIXTURES.items()):

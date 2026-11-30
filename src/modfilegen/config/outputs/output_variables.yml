@@ -808,7 +808,7 @@ variables:
         status: verified
       stics:
         source: mod_rapport.sti
-        fields: SMN
+        field: SMN
         source_unit: kgN/ha
         scale: 1.0
         offset: 0.0

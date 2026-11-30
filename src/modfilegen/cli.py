@@ -22,6 +22,7 @@ from modfilegen import (
     engines,
     fixtures,
     import_command,
+    paths,
     roundtrip_command,
     run_command,
     selftest,
@@ -176,6 +177,15 @@ def main(argv=None):
         print(problem, file=sys.stderr)
         return 2
     arguments = parser.parse_args(argv)
+
+    # Before anything is written: a path whose separators the shell
+    # removed is still a usable path on Windows, so nothing downstream
+    # objects and the output quietly lands somewhere else.
+    damaged = paths.check_arguments(arguments)
+    if damaged:
+        for option, reason in damaged:
+            print(f"--{option}: {reason}", file=sys.stderr)
+        return 2
 
     if arguments.command == "engines":
         return engines_report(as_json=arguments.json)
