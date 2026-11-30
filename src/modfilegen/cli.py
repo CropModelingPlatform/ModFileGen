@@ -162,6 +162,19 @@ def build_parser():
 
 def main(argv=None):
     parser = build_parser()
+    # A --config file becomes the run parser's defaults before the real
+    # parse, so that a flag on the command line still wins.
+    try:
+        run_command.apply_configuration(
+            parser._subparsers._group_actions[0].choices["run"], argv
+        )
+    except Exception as problem:      # ConfigProblem, and nothing else
+        from modfilegen import run_config
+
+        if not isinstance(problem, run_config.ConfigProblem):
+            raise
+        print(problem, file=sys.stderr)
+        return 2
     arguments = parser.parse_args(argv)
 
     if arguments.command == "engines":

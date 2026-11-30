@@ -102,6 +102,8 @@ modfilegen = [
     "data_fixtures/cultivars/stics/*.txt",
     "data_fixtures/cultivars/dssat/*",
     "data_fixtures/*.sha256",
+    # The run configuration --write-config hands over.
+    "data_fixtures/modelconfig.yaml",
 ]
 
 [tool.pytest.ini_options]

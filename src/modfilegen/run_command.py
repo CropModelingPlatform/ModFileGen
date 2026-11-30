@@ -10,6 +10,7 @@ notebooks call. Nothing is reimplemented here and nothing runs per
 simulation, so the parallel path and its performance are untouched.
 """
 
+import argparse
 import hashlib
 import os
 import re
@@ -127,6 +128,16 @@ def settings(arguments):
         raise Problem(
             f"{model.label} has no {arguments.mode!r} mode; expected "
             + " or ".join(repr(known) for known in model.modes)
+        )
+
+    missing = [
+        "--" + name.replace("_", "-")
+        for name in NEEDED if not getattr(arguments, name, None)
+    ]
+    if missing:
+        raise Problem(
+            f"{', '.join(missing)} must be set, on the command line or in a"
+            " configuration file given with --config"
         )
 
     output = Path(arguments.out).expanduser()
@@ -304,9 +315,45 @@ def count_produced(output, model_name):
         return sum(1 for _ in csv.DictReader(handle))
 
 
+def apply_configuration(parser, argv=None):
+    """Make a ``--config`` file the parser's defaults, before the real parse.
+
+    Defaults and not an override, which is the whole of the precedence
+    rule: argparse prefers a flag to a default, so a command line beats
+    the file without a line of code deciding it.
+    """
+    import sys
+
+    from modfilegen import run_config
+
+    words = list(sys.argv[1:] if argv is None else argv)
+    path = None
+    for index, word in enumerate(words):
+        if word == "--config" and index + 1 < len(words):
+            path = words[index + 1]
+        elif word.startswith("--config="):
+            path = word.split("=", 1)[1]
+    if path is None:
+        return None
+    parser.set_defaults(**run_config.load(path, parser))
+    return path
+
+
 def perform(arguments, stream):
     """Configure and start one run. Returns the process exit status."""
     from importlib import import_module
+
+    if getattr(arguments, "write_config", None):
+        from modfilegen import run_config
+
+        destination = Path(arguments.write_config).expanduser()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # The one the package ships, so that what a user gets is what the
+        # repository holds and the documentation shows.
+        destination.write_text(
+            run_config.packaged_template(), encoding="utf-8")
+        stream.write(f"Wrote {destination}\n")
+        return 0
 
     try:
         values = settings(arguments)
@@ -390,10 +437,27 @@ def perform(arguments, stream):
     return 0
 
 
+#: The options a run cannot start without. Not ``required=True`` in the
+#: parser, because a configuration file has to be able to supply them and
+#: argparse's ``required`` is satisfied only by a flag; checked by name in
+#: :func:`settings` instead, which also lets the message mention the file.
+NEEDED = ("model", "master_input", "models_dictionary", "out")
+
+
 def add_arguments(parser):
     """The ``run`` options. Kept here so the parser stays readable."""
     parser.add_argument(
-        "--model", required=True, choices=sorted(MODELS),
+        "--config",
+        help="read the options from this YAML or JSON file; a flag given"
+             " here overrides what the file says",
+    )
+    parser.add_argument(
+        "--write-config", metavar="FILE",
+        help="write a configuration file holding every option with its"
+             " default, and stop",
+    )
+    parser.add_argument(
+        "--model", choices=sorted(MODELS),
         help="which model to run",
     )
     parser.add_argument(
@@ -407,11 +471,11 @@ def add_arguments(parser):
         "--mode", default="standard", choices=("standard", "successive"),
         help="successive runs chain seasons; not every model supports it",
     )
-    parser.add_argument("--master-input", required=True, help="MasterInput database")
+    parser.add_argument("--master-input", help="MasterInput database")
     parser.add_argument(
-        "--models-dictionary", required=True, help="ModelsDictionary database"
+        "--models-dictionary", help="ModelsDictionary database"
     )
-    parser.add_argument("--out", required=True, help="output directory")
+    parser.add_argument("--out", help="output directory")
     parser.add_argument(
         "--cultivars", help="folder of plant and genotype files (STICS, DSSAT)"
     )

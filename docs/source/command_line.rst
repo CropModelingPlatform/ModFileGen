@@ -133,6 +133,65 @@ can name. Raise them once a run succeeds.
 ``--daily-output`` adds the daily series to the summary output. It is off by
 default because it is the bulk of what a run writes.
 
+A configuration file
+--------------------
+
+``run`` has seventeen options and a real invocation is no longer
+readable, so the options can live in a file instead. The package ships
+one holding **every option with its default**, and ``--write-config``
+hands it over:
+
+.. code-block:: bash
+
+    agriscale run --write-config modelconfig.yaml
+
+The file is split in two by comment: the four options a run does not
+start without, and everything else shown with the value it takes when
+nothing says otherwise. Changing a line is then the whole of changing a
+run.
+
+.. code-block:: yaml
+
+    model: dssat
+    version: v48
+    mode: successive
+
+    master-input: data/masterinput.db
+    models-dictionary: data/modelsdictionary.db
+    cultivars: C:\DSSAT48\Genotype
+    out: runs/first
+
+    threads: 4
+    albedo-strategy: texture
+
+.. code-block:: bash
+
+    agriscale run --config modelconfig.yaml
+    agriscale run --config modelconfig.yaml --threads 1
+
+Four rules, each one guarding against a silent loss:
+
+- **A flag beats the file.** The file becomes the parser's defaults, and
+  argparse prefers a flag to a default, so the precedence is the
+  library's own rather than a decision of ours.
+- **The file feeds the same ``settings()`` the flags do**, never
+  ``GlobalVariables`` directly. A second configuration path is how an
+  option comes to work at one thread and not above it.
+- **An unknown key stops the run and is named**, with the list of
+  options. A typo quietly ignored is an afternoon lost to a run that did
+  not do what its file said. A key set twice is refused for the same
+  reason: one of the two is ignored and the file does not say which.
+- **A relative path is read against the file**, not the working
+  directory, so a folder shared with its data works from anywhere.
+
+JSON is read as well, being a subset of YAML, though YAML is what the
+shipped file uses -- a configuration that cannot carry a comment gets
+copied without being understood.
+
+The shipped file is generated from the command itself and a test asserts
+the two still match, so an option added to ``run`` cannot leave it
+behind.
+
 Estimation and output choices
 -----------------------------
 

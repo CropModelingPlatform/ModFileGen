@@ -1,0 +1,90 @@
+# agriscale run configuration.
+#
+# Every option of `agriscale run`, with the value it takes when
+# nothing says otherwise. Generated from the command itself, so it
+# is complete and cannot drift from the options that exist.
+#
+# A flag on the command line overrides what this file says:
+#   agriscale run --config this.yaml --threads 1
+#
+# A path is read relative to this file, so a folder shared with its
+# data works from wherever it is run. `null` means not set.
+
+# ---------------------------------------------------------------
+# Required. A run does not start without these.
+# ---------------------------------------------------------------
+
+# which model to run [apsim, celsius, dssat, stics]
+model: null
+
+# MasterInput database
+master-input: null
+
+# ModelsDictionary database
+models-dictionary: null
+
+# output directory
+out: null
+
+# ---------------------------------------------------------------
+# Optional. Each one shown with its default, so that changing a
+# line is the whole of changing a run.
+# ---------------------------------------------------------------
+
+# model version: apsim ng; celsius v3/v32; dssat v47/v48; stics v9/v11
+version: null
+
+# successive runs chain seasons; not every model supports it [standard,
+# successive]
+mode: standard
+
+# folder of plant and genotype files (STICS, DSSAT)
+cultivars: null
+
+# CELSIUS database (CELSIUS only)
+celsius-db: null
+
+# the engine to run, overriding the environment and the search
+executable: null
+
+# worker processes
+threads: 1
+
+# data partitions
+parts: 1
+
+# soil albedo for every model: "measured" takes Soil.albedo, "texture" re-
+# estimates it from Soil.SoilTextureType [measured, texture]
+albedo-strategy: measured
+
+# STICS v11 q0: "default" takes the ModelsDictionary value, "computed"
+# derives it from the soil's sand and clay [default, computed]
+q0-strategy: default
+
+# DSSAT standard: also write the weather file of the second year after the
+# simulation start year
+third-year: false
+
+# which shared output variables reach SummaryOutput (default: legacy)
+output-selection: legacy
+
+# the output variable catalogue, as a file
+output-variables: null
+
+# the output selection catalogue, as a file
+output-selections: null
+
+# the profile variable catalogue, as a file
+profile-variables: null
+
+# scratch directory (default: <out>/temp)
+temp: null
+
+# also produce daily output
+daily-output: false
+
+# delete each USM directory after it has run (dt=1)
+delete-intermediate: false
+
+# write a sha256 listing of the output, for comparing runs
+manifest: null
