@@ -12,13 +12,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        # Ubuntu is pinned, not `latest`. `ubuntu-latest` moved to
-        # 26.04, for which actions/python-versions publishes no 3.9
-        # build, so every Ubuntu job died at Set up Python before
-        # running anything. The package supports 3.9 -- pyproject says
-        # `requires-python = ">=3.9"` -- so the answer is the image that
-        # has it, not a narrower matrix.
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ['3.9', '3.10', '3.11', '3.12']
       fail-fast: false
 
