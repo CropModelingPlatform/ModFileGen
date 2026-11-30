@@ -14,10 +14,15 @@ when another module happens to have left one behind.
 import os
 import shutil
 import sqlite3
+from pathlib import Path
 
 import pytest
 
-from modfilegen.Converter.DssatConverter import dssatconverter
+from modfilegen import engines
+from modfilegen.Converter.DssatConverter import (
+    dssatconverter,
+    dssatcultivarconverter,
+)
 
 
 def test_fetch_data_from_sqlite_returns_every_simulation(masterinput_db):
@@ -32,6 +37,11 @@ def test_fetch_data_from_sqlite_returns_every_simulation(masterinput_db):
     assert rows
     assert len(rows) == expected
     assert {"idsim", "idMangt", "idPoint", "idsoil"} <= set(rows[0])
+
+
+#: Where each version's cultivar files live under ``tests/data/cultivars``.
+#: The names are version-suffixed, so one directory cannot serve both.
+CULTIVAR_DIRECTORIES = {"v47": "dssat", "v48": "dssatv48"}
 
 
 DSSAT_MASTERINPUT_INDEXES = {
@@ -102,26 +112,49 @@ def test_main_rejects_an_unsupported_dssat_version(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("dssat_version", ["v47", "v48"])
 def test_main_generates_the_usms_and_runs_dssat(
+    dssat_version,
     masterinput_copy,
     modelsdictionary_db,
     legacy_cultivars,
     global_variables,
     tmp_path,
 ):
-    """The databases come from the built fixtures, the cultivars from disk.
+    """Generate the USMs and have DSSAT itself accept them.
 
-    ``tests/data/MasterInput.db`` is tracked, but its ``CropManagement`` has
-    nine columns and predates ``SeasonOrder`` and ``PlantOrder``, which
-    ``reject_an_association`` queries, so a run against it stops at
-    ``no such column: SeasonOrder``. The built fixture has the current schema.
+    The databases come from the built fixtures rather than
+    ``tests/data/MasterInput.db``, whose ``CropManagement`` has nine columns
+    and predates ``SeasonOrder`` and ``PlantOrder``, which
+    ``reject_an_association`` queries: a run against it stops at
+    ``no such column: SeasonOrder``.
 
-    The cultivars still come from ``tests/data/cultivars/dssat``, also
-    tracked: the packaged set under ``data_fixtures`` is v048 and holds
-    cassava, while this run is v047 and needs ``MZCER047``.
+    The cultivars come from ``tests/data/cultivars/`` and not from the
+    install's own ``Genotype``: ``dssatcultivarconverter`` *copies* the
+    ``.CUL``, ``.ECO`` and ``.SPE`` files rather than writing their rows, so
+    the file must already hold the fixture's cultivar codes. Those are the
+    thirty ``CU####`` ones, which a stock DSSAT does not carry -- a run
+    against ``Genotype`` stops at ``STOP 99``, measured. Each version has
+    its own directory, ``dssat`` for v4.7 and ``dssatv48`` for v4.8, because
+    the file names carry the version: ``MZCER047`` against ``MZCER048``.
+
+    ``engines.inspect`` is what decides whether the engine is there: it tells
+    a missing install from one whose ``DSSATPRO`` was left behind, and says
+    which in the skip, so a quiet CI job still reports the reason.
     """
-    if shutil.which("dssat") is None:
-        pytest.skip("the dssat executable is not on PATH")
+    found = engines.inspect(f"dssat_{dssat_version}")
+    if found["status"] != "ok":
+        pytest.skip(
+            f"{found['label']} is {found['status']} at {found['executable']}"
+        )
+
+    cultivars = legacy_cultivars(CULTIVAR_DIRECTORIES[dssat_version])
+    suffix = dssatcultivarconverter.DSSAT_CULTIVAR_SUFFIXES[dssat_version]
+    if not list(Path(cultivars).glob(f"*{suffix}.CUL")):
+        pytest.skip(
+            f"{cultivars} holds no *{suffix}.CUL, so there is no cultivar"
+            f" file for {found['label']} to read"
+        )
 
     model_dictionary = shutil.copy2(
         modelsdictionary_db, tmp_path / "ModelsDictionary.db"
@@ -132,14 +165,14 @@ def test_main_generates_the_usms_and_runs_dssat(
             "dbMasterInput": str(masterinput_copy),
             "dbModelsDictionary": str(model_dictionary),
             "directorypath": str(output_dir),
-            "pltfolder": str(legacy_cultivars("dssat")),
+            "pltfolder": str(cultivars),
             "tempDir": str(tmp_path / "temp"),
             "nthreads": 1,
             "parts": 1,
             "dt": 0,
             "thirdyear": 0,
             "dailyoutput": 0,
-            "dssat_version": "v47",
+            "dssat_version": dssat_version,
         }
     )
 

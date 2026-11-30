@@ -1343,7 +1343,16 @@ and linked to an issue or pull request when one exists.
      `tests/test_engines_documentation.py` guarding it against drift. An
      `install_engines` downloader was dropped: all three public models are
      behind a free registration (INRAE forge account, a DSSAT e-mail form,
-     an APSIM licence choice), so none can be fetched unattended.
+     an APSIM licence choice), so none can be fetched unattended. **That
+     holds for the installers, not for DSSAT's source**: DSSAT/dssat-csm-os
+     is public and BSD-3-Clause, every release carries a source zip of
+     about 10 MB, and `cmake --build --target install` produces the binary
+     together with `Data/` and a `DSSATPRO` carrying the chosen prefix --
+     measured at 1m45 of runner time per version. `DSSATPRO` is a text
+     file of paths, so an install is relocatable and `C:\DSSAT48` is only
+     the default the project ships; what is not free is the path *length*,
+     since DSSAT reads those paths into fixed-width Fortran character
+     variables and truncates a long one into `rc=99`.
      `JavaSTICS-v11.0.0-rc2.zip` carries both `bin/stics_modulo` and
      `bin/stics_modulo.exe`, so STICS needs no build step on either
      platform.
@@ -1817,6 +1826,37 @@ and linked to an issue or pull request when one exists.
   expected outputs that a test asserts against, or delete them.
 
 ## Completed
+
+- [x] **DSSAT is built and run in CI, on both versions, from the release
+  zips.** `TODO.md` said no engine can be fetched unattended because all
+  three are behind a free registration. True of the installers, not of
+  DSSAT's source: `dssat-csm-os` is public and BSD-3-Clause, each release
+  carries a source zip, and `cmake --build --target install` yields the
+  binary with `Data/` and a `DSSATPRO` holding the chosen prefix. Measured
+  on this machine: 3m30 of CPU for v4.7.5.42 and 6m45 for v4.8.5.0, so
+  roughly 1m and 1m45 of runner time, cached after the first run.
+
+  `dssat-integration.yml` builds both on `ubuntu-latest`, `macos-latest`
+  and `windows-latest` -- `fortran-lang/setup-fortran` covers the two that
+  lack gfortran -- and runs `pytest -m integration --run-integration`. The
+  engine test is parametrised over v4.7 and v4.8, each taking its
+  cultivars from its own `tests/data/cultivars` directory, since
+  `dssatcultivarconverter` copies the `.CUL`, `.ECO` and `.SPE` rather
+  than writing their rows and the names carry the version. Pointing it at
+  a stock install's `Genotype` stops at `STOP 99`: those files do not hold
+  the fixture's thirty `CU####` cultivars. `dssatv48` is now versioned for
+  that reason, and `.gitattributes` keeps the genotype files byte for
+  byte, as the already-tracked v4.7 set does.
+
+  One thing is not free: the install path's *length*. DSSAT reads the
+  `DSSATPRO` paths into fixed-width Fortran character variables, so a
+  114-character prefix is truncated into `rc=99` while 24 works. The
+  location itself is free -- `DSSATPRO` is a text file of paths and an
+  install is relocatable.
+
+  Five tests pass here, both engine runs included, against binaries built
+  from the release zips. macOS and Windows are unverified: this machine is
+  Linux, so their first CI run is their first run.
 
 - [x] **The DSSAT converter tests run on the fixtures, engine run
   included.** `test_dssatconverter.py` died on the runner at
