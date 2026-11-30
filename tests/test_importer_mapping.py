@@ -416,6 +416,7 @@ def test_the_command_imports_and_reports(
 
     status = cli.main([
         "import", str(X_FILE),
+        "--model", "dssat",
         "--master-input", str(masterinput_copy),
         "--models-dictionary", str(modelsdictionary_db),
         "--ledger", str(tmp_path / "ledger.jsonl"),
@@ -437,6 +438,7 @@ def test_a_dry_run_writes_nothing(
 
     status = cli.main([
         "import", str(X_FILE),
+        "--model", "dssat",
         "--master-input", str(masterinput_copy),
         "--models-dictionary", str(modelsdictionary_db),
         "--dry-run",
@@ -461,6 +463,7 @@ def test_a_missing_file_is_reported_and_not_traced(
 
     status = cli.main([
         "import", "nowhere/NOPE0101.MZX",
+        "--model", "dssat",
         "--master-input", str(masterinput_copy),
         "--models-dictionary", str(modelsdictionary_db),
     ])

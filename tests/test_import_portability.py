@@ -56,6 +56,7 @@ def test_an_import_needs_no_engine_and_no_options(
     """The whole answer to "can I try this on Windows first?"."""
     status = cli.main([
         "import", str(dssat_installation / "Maize" / "BRPI0202.MZX"),
+        "--model", "dssat",
         "--master-input", str(masterinput_copy),
         "--models-dictionary", str(modelsdictionary_db),
     ])
@@ -97,6 +98,7 @@ def test_a_byte_that_is_not_utf8_does_not_fail_the_import(
 
     assert cli.main([
         "import", str(x_file),
+        "--model", "dssat",
         "--master-input", str(masterinput_copy),
         "--models-dictionary", str(modelsdictionary_db),
     ]) == 0

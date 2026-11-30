@@ -1,4 +1,8 @@
-"""``agriscale stics-xml-import``: a STICS XML workspace into MasterInput.
+"""``agriscale import --model stics``: a workspace into MasterInput.
+
+The STICS half of one ``import`` command; ``import_command``
+dispatches on ``--model``, so a reader has one command to learn and
+one ``--help`` to read rather than two telling half the story each.
 
 Reads ``usms.xml`` and, for each simulation unit, the files it names --
 its soil out of ``sols.xml``, its initialisation, its station, its daily

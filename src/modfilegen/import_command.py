@@ -33,36 +33,93 @@ from modfilegen.parameter_resolver import ParameterResolver
 __all__ = ["add_arguments", "perform", "import_experiment"]
 
 
+#: What each model calls the thing it reads, for the messages.
+SOURCES = {
+    "dssat": "an X file, for example BRPI0202.MZX",
+    "stics": "an XML workspace, the directory holding usms.xml",
+}
+
+
 def add_arguments(parser):
+    """One ``import``, with ``--model`` choosing what the source is.
+
+    The two models read different things -- DSSAT one experiment out of
+    an X file, STICS a whole workspace out of ``usms.xml`` -- and the
+    options that belong to one are ignored by the other. Their help says
+    which is which, so a single ``--help`` tells the whole story rather
+    than two commands telling half each.
+    """
     parser.add_argument(
-        "x_file", help="the DSSAT X file to import, for example BRPI0202.MZX"
+        "source",
+        help="what to import: for DSSAT " + SOURCES["dssat"]
+             + "; for STICS " + SOURCES["stics"],
+    )
+    parser.add_argument(
+        "--model", required=True, choices=sorted(SOURCES),
+        help="which model's files these are",
     )
     parser.add_argument(
         "--master-input", required=True, help="the MasterInput database"
     )
     parser.add_argument(
-        "--models-dictionary", required=True, help="the ModelsDictionary"
+        "--models-dictionary",
+        help="the ModelsDictionary (DSSAT: required)",
     )
     parser.add_argument(
         "--soil",
-        help="the directory of .SOL files (default: ../Soil of the X file)",
+        help="DSSAT: the directory of .SOL files"
+             " (default: ../Soil of the X file)",
     )
     parser.add_argument(
         "--weather",
-        help="the directory of .WTH files (default: ../Weather of the X file)",
+        help="DSSAT: the directory of .WTH files"
+             " (default: ../Weather of the X file)",
+    )
+    parser.add_argument(
+        "--ledger",
+        help="DSSAT: write the provenance of every value here, as JSONL",
+    )
+    parser.add_argument(
+        "--plants", type=Path, default=None,
+        help="STICS: the directory holding the *_plt.xml files (default:"
+             " the workspace, then its sibling plant/ -- which is where a"
+             " JavaSTICS installation keeps them)",
+    )
+    parser.add_argument(
+        "--usm", action="append", default=None,
+        help="STICS: import only this USM; repeatable (default: every one)",
+    )
+    parser.add_argument(
+        "--successive", action="append", default=None, metavar="A,B,C",
+        help="STICS: import these USMs as one succession, in the order"
+             " given: one management of several SeasonOrder rows and one"
+             " simulation spanning them. Repeatable. The chaining is in no"
+             " file of a workspace, so it has to be named here",
     )
     parser.add_argument(
         "--replace", action="store_true",
-        help="compatibility option; imports now always replace experiment data",
-    )
-    parser.add_argument(
-        "--ledger", help="write the provenance of every value here, as JSONL"
+        help="overwrite what is already imported, and any shared soil or"
+             " station that disagrees",
     )
     parser.add_argument(
         "--dry-run", action="store_true",
         help="read and map, report, and write nothing",
     )
     return parser
+
+
+def perform(arguments, stream) -> int:
+    """Dispatch on ``--model``, each model keeping its own importer."""
+    if arguments.model == "stics":
+        from modfilegen import stics_import_command
+
+        arguments.workspace = Path(arguments.source)
+        return stics_import_command.perform(arguments, stream)
+    if not arguments.models_dictionary:
+        print("DSSAT needs --models-dictionary", file=stream)
+        return 2
+    arguments.x_file = arguments.source
+    return perform_dssat(arguments, stream)
 
 
 def _companion(given: Optional[str], x_file: Path, name: str) -> Path:
@@ -170,7 +227,7 @@ def _report(change, experiment, weather, written, stream) -> None:
             print(f"    {problem}", file=stream)
 
 
-def perform(arguments, stream) -> int:
+def perform_dssat(arguments, stream) -> int:
     x_file = Path(arguments.x_file)
     if not x_file.is_file():
         print(f"no such X file: {x_file}", file=stream)

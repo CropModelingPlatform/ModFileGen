@@ -25,7 +25,6 @@ from modfilegen import (
     roundtrip_command,
     run_command,
     selftest,
-    stics_import_command,
     stics_xml_command,
 )
 from modfilegen.version import __version__
@@ -120,7 +119,8 @@ def build_parser():
     import_command.add_arguments(
         commands.add_parser(
             "import",
-            help="read a DSSAT experiment into a MasterInput database",
+            help="read a DSSAT experiment or a STICS workspace into a"
+                 " MasterInput database",
         )
     )
 
@@ -142,10 +142,7 @@ def build_parser():
         "stics-txt-to-xml", help="convert text USMs to an XML workspace using JavaSTICS v11",
     ))
 
-    stics_import_command.add_arguments(commands.add_parser(
-        "stics-xml-import",
-        help="import a STICS XML workspace into a MasterInput database",
-    ))
+
 
     demo = commands.add_parser(
         "fixture", help="build the packaged demo databases"
@@ -185,8 +182,7 @@ def main(argv=None):
     if arguments.command == "stics-txt-to-xml":
         return stics_xml_command.perform(arguments, sys.stdout)
 
-    if arguments.command == "stics-xml-import":
-        return stics_import_command.perform(arguments, sys.stdout)
+
 
     if arguments.command == "fixture":
         fixtures.write_demo(arguments.out, sys.stdout)

@@ -2172,7 +2172,7 @@ should be moved to an issue while retaining a short link here.
 
 ## STICS XML import
 
-- [x] **`agriscale stics-xml-import` imports a workspace.** `usms.xml`
+- [x] **`agriscale import --model stics` imports a workspace.** `usms.xml`
   is the index -- nothing else in a workspace lists the simulation units
   -- and each USM names its soil out of `sols.xml`, its initialisation,
   its station, its daily climates and one technical and observation file
@@ -2279,6 +2279,15 @@ should be moved to an issue while retaining a short link here.
   all 36 of the example's plant files live in the installation's
   `plant/` directory, which `--plants` names and which is searched by
   default.
+
+- [x] **One `import` command for both models.** It was a separate
+  `stics-xml-import` at first, which left a reader two commands to learn
+  and two `--help` pages telling half the story each. `import` now takes
+  `--model dssat|stics` -- the same shape `run` already has -- and
+  dispatches, the positional being an X file for one and a workspace
+  directory for the other, and each model's options saying in their help
+  which model they belong to. `--models-dictionary` is required for DSSAT
+  and refused by name when absent, rather than by argparse for both.
 
 - [ ] The technical file's `cutting` and `thinning` families are read and
   not mapped: MasterInput has no table for a mowing or a thinning. 10

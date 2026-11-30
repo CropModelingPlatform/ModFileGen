@@ -21,7 +21,7 @@ needs_example = pytest.mark.skipif(
 
 def run(database, *extra):
     return cli.main([
-        "stics-xml-import", str(EXAMPLE),
+        "import", str(EXAMPLE), "--model", "stics",
         "--master-input", str(database), *map(str, extra),
     ])
 
@@ -191,7 +191,7 @@ def test_a_usm_the_workspace_does_not_have_is_refused(masterinput_copy, capsys):
 
 def test_a_directory_that_is_not_a_workspace_is_refused(tmp_path, capsys):
     assert cli.main([
-        "stics-xml-import", str(tmp_path),
+        "import", str(tmp_path), "--model", "stics",
         "--master-input", str(tmp_path / "none.db"),
     ]) == 2
     assert "no usms.xml" in capsys.readouterr().out
