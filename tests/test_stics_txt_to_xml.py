@@ -406,7 +406,7 @@ def test_usm_directory_generates_usms_associated_xml_and_yearly_climates(tmp_pat
         soil_template_xml=fixture_dir / "soil" / "template_sols.xml",
         technical_template_xml=fixture_dir / "tec" / "template_Mais_tec.xml",
         station_template_xml=fixture_dir / "station" / "template_statio5j_sta.xml",
-        master_input_db=fixture_dir / "usms" / "MasterInput.db",
+        master_input_db=fixture_dir / "usms" / "MasterInput_usms_test.db",
         summary_template_xlsx=fixture_dir / "usms" / "QN_STICS.xlsx",
         general_parameters_xml=(
             fixture_dir / "general_parameters" / "generated_xml" / "param_gen.xml"

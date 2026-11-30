@@ -1,1 +1,6 @@
 * text=auto eol=lf
+
+# STICS fixtures are compared byte for byte, and the plant and general
+# parameter files really are CRLF as JavaSTICS writes them: normalising
+# them to LF would make the fixture stop reproducing what it documents.
+/tests/stics_txt_to_xml/** -text
