@@ -1803,6 +1803,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Make fixture REAL insertion independent of SQLite decimal parsing:
+  bind Python floats, reproduce the RAclimateD selftest mismatch on SQLite
+  3.46, and verify the unchanged shipped digests on old and new SQLite.
+
 - [x] **Nine CI jobs that can actually run, and a package that promises
   what it tests.** `ubuntu-latest` became Ubuntu 26.04, for which
   `actions/python-versions` publishes no 3.9 build, so every Ubuntu job

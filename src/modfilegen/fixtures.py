@@ -192,10 +192,25 @@ def build_database(out_db, sources_dir):
                 header = next(reader)
                 columns = ", ".join(quote_identifier(column) for column in header)
                 marks = ", ".join("?" for _ in header)
+                # SQLite 3.46's decimal parser can differ by one ULP from
+                # Python and newer SQLite versions. Bind REALs as binary
+                # floats so the same CSV produces the same database values.
+                real_columns = {
+                    row[1] for row in connection.execute(
+                        f"PRAGMA table_info({quote_identifier(name)})"
+                    ) if any(part in row[2].upper() for part in ("REAL", "FLOA", "DOUB"))
+                }
+
+                def decode_row(row):
+                    return [
+                        None if value == NULL_MARKER else
+                        float(value) if column in real_columns and value else value
+                        for column, value in zip(header, row)
+                    ]
+
                 connection.executemany(
                     f"INSERT INTO {quote_identifier(name)} ({columns}) VALUES ({marks})",
-                    ([None if value == NULL_MARKER else value for value in row]
-                     for row in reader),
+                    (decode_row(row) for row in reader),
                 )
         connection.commit()
     finally:
