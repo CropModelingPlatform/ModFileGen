@@ -1,189 +1,85 @@
-"""
-Test ApsimManagementConverter with real MasterInput database
+"""ApsimManagementConverter against a real MasterInput database.
+
+It used to point at an absolute path on another machine
+(``/mnt/d/Mes Donnees/TCMP/github/...``), which made it unrunnable anywhere
+else. It now uses the shared ``masterinput_db`` fixture, built from the
+versioned text sources under ``tests/fixtures/sources``.
 """
 
-import sqlite3
-import sys
+import json
 import os
+import sqlite3
 
-# Add parent directory to path
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+import pytest
 
-from modfilegen.Converter.ApsimConverter.apsimmanagementconverter import ApsimManagementConverter
+from modfilegen.Converter.ApsimConverter.apsimmanagementconverter import (
+    ApsimManagementConverter,
+)
+
+# A simulation of the fixture: management Mgt1M0_135, sown at day 150, as an
+# association of two crops. Its fertilization policy codes are 0, so no
+# fertilization operation is generated, but sowing, tillage and harvest are.
+IDSIM = "5.925_6.025_2000_Mgt1M0_150_2"
 
 
-def test_with_real_database():
-    """Test management converter with real MasterInput_bon_test.db"""
-    
-    print("=" * 70)
-    print("TESTING APSIM MANAGEMENT CONVERTER WITH REAL DATABASE")
-    print("=" * 70)
-    
-    # Path to real database
-    db_path = "/mnt/d/Mes Donnees/TCMP/github/ModFileGen/tests/data/MasterInput_bon_test.db"
-    
-    print(f"\n1. Connecting to database: {db_path}")
-    
-    if not os.path.exists(db_path):
-        print(f"ERROR: Database not found at {db_path}")
-        return False
-    
-    # Connect to database
-    conn = sqlite3.connect(db_path)
-    
-    # First, let's see what simulations are available
-    print("\n2. Querying available simulations...")
-    cursor = conn.cursor()
-    cursor.execute("SELECT idsim FROM SimUnitList LIMIT 10")
-    sims = cursor.fetchall()
-    
-    print(f"   Found {len(sims)} simulations:")
-    for sim_id in sims[:5]:
-        print(f"   - idsim={sim_id[0]}")
-    
-    if len(sims) > 5:
-        print(f"   ... and {len(sims) - 5} more")
-    
-    # Pick first simulation for testing
-    test_sim_id = sims[0][0]
-    
-    print(f"\n3. Testing with simulation: idsim={test_sim_id}")
-    
-    # Create directory path with simulation ID in correct position
-    # The converter expects: /path/{sim_id}/work/output  (sim_id at position -3)
-    # It extracts ST[-3] from the split path (which is the sim_id)
-    test_dir = f"/test/{test_sim_id}/work/output"
-    
-    print(f"   Directory path: {test_dir}")
-    print(f"   Extracted sim_id (ST[-3]): {test_dir.split(os.sep)[-3]}")
-    
-    # Create converter
-    converter = ApsimManagementConverter()
-    
-    # Export management (no operation_types parameter needed!)
-    print("\n4. Exporting management operations...")
-    output_file = f"test_real_db_sim_{test_sim_id}.apsimx"
-    
+@pytest.fixture
+def master_input(masterinput_db):
+    """Read-only connection: the converter only queries."""
+    connection = sqlite3.connect(f"file:{masterinput_db}?mode=ro", uri=True)
     try:
-        result = converter.export(
-            directory_path=test_dir,
-            ModelDictionary_Connection=conn,  # Using same connection for demo
-            master_input_connection=conn,
-            output_apsimx=output_file
-        )
-        
-        if result:
-            print(f"   ✓ Successfully created: {result}")
-            
-            # Check what was generated
-            print("\n5. Checking generated operations...")
-            import json
-            with open(result, 'r') as f:
-                data = json.load(f)
-            
-            # Count operations
-            mgmt_folder = None
-            for child in data.get('Children', []):
-                if child.get('$type') == 'Models.Core.Folder, Models':
-                    mgmt_folder = child
-                    break
-            
-            if mgmt_folder:
-                operations = mgmt_folder.get('Children', [])
-                print(f"   Total operations: {len(operations)}")
-                
-                for op in operations:
-                    op_name = op.get('Name', 'Unknown')
-                    print(f"   - {op_name}")
-                
-                return True
-            else:
-                print("   Warning: No management folder found")
-                return False
-        else:
-            print("   ⚠ No operations extracted")
-            return False
-            
-    except Exception as e:
-        print(f"   ERROR: {e}")
-        import traceback
-        traceback.print_exc()
-        return False
+        yield connection
     finally:
-        conn.close()
+        connection.close()
 
 
-def test_query_operations_directly():
-    """Test the _query_management_data method directly"""
-    
-    print("\n" + "=" * 70)
-    print("TESTING DIRECT QUERY OF MANAGEMENT DATA")
-    print("=" * 70)
-    
-    db_path = "/mnt/d/Mes Donnees/TCMP/github/ModFileGen/tests/data/MasterInput_bon_test.db"
-    conn = sqlite3.connect(db_path)
-    
-    # Get first simulation
-    cursor = conn.cursor()
-    cursor.execute("SELECT idsim FROM SimUnitList LIMIT 1")
-    test_sim_id = cursor.fetchone()[0]
-    
-    print(f"\n1. Testing query for simulation ID: {test_sim_id}")
-    
-    # Create directory path (sim_id must be at position -3 when split)
-    # Format: /parent/{sim_id}/work/output
-    test_dir = f"/test/{test_sim_id}/work/output"
-    
-    # Create converter and call query method
+def simulation_directory(idsim=IDSIM):
+    """``/<anything>/<idsim>/work/output``: the converter reads ``ST[-3]``."""
+    return os.path.join(os.sep, "test", idsim, "work", "output")
+
+
+def test_query_returns_the_operations_of_the_association(master_input):
     converter = ApsimManagementConverter()
-    
-    print("\n2. Querying management operations...")
-    try:
-        df = converter._query_management_data(
-            connection=conn,
-            directory_path=test_dir
-        )
-        
-        print(f"   ✓ Query successful")
-        print(f"   Operations found: {len(df)}")
-        print(df.head())
-        
-        if not df.empty:
-            print(f"\n3. Operations breakdown:")
-            for op_type in df['operation_type'].unique():
-                count = len(df[df['operation_type'] == op_type])
-                print(f"   - {op_type}: {count}")
-            
-            print(f"\n4. Sample operations:")
-            print(df[['operation_type', 'date', 'crop']].head(10).to_string())
-            return True
-        else:
-            print("   ⚠ No operations found")
-            return False
-            
-    except Exception as e:
-        print(f"   ERROR: {e}")
-        import traceback
-        traceback.print_exc()
-        return False
-    finally:
-        conn.close()
+
+    operations = converter._query_management_data(master_input, simulation_directory())
+
+    assert not operations.empty
+    # No fertilization: both policy codes are 0 for this management.
+    assert set(operations["operation_type"]) == {"sowing", "tillage", "harvest"}
+
+    sowings = operations[operations["operation_type"] == "sowing"]
+    # The fixture associates maize and peanut under this management.
+    assert sorted(sowings["crop"]) == ["maize", "peanut"]
+    assert set(sowings["population"]) == {7.0}
+    # Sowing is at day 150 of the year, formatted the APSIM way.
+    assert set(sowings["date"]) == {"29-may"}
 
 
-if __name__ == '__main__':
-    print("\n")
-    
-    # Test 1: Direct query
-    success1 = test_query_operations_directly()
-    
-    print("\n")
-    
-    # Test 2: Full export
-    success2 = test_with_real_database()
-    
-    print("\n" + "=" * 70)
-    if success1 and success2:
-        print("✓ ALL TESTS PASSED")
-    else:
-        print("⚠ SOME TESTS FAILED")
-    print("=" * 70)
+def test_an_unknown_simulation_gives_an_empty_frame(master_input):
+    converter = ApsimManagementConverter()
+
+    operations = converter._query_management_data(
+        master_input, simulation_directory(idsim="does_not_exist")
+    )
+
+    assert operations.empty
+
+
+def test_export_writes_the_operations_as_an_apsimx_folder(master_input, tmp_path):
+    converter = ApsimManagementConverter()
+
+    result = converter.export(
+        directory_path=simulation_directory(),
+        ModelDictionary_Connection=None,
+        master_input_connection=master_input,
+        output_apsimx="management.apsimx",
+    )
+
+    assert result, "export() returned no file"
+    data = json.loads((tmp_path / "management.apsimx").read_text())
+    folders = [
+        child
+        for child in data.get("Children", [])
+        if child.get("$type") == "Models.Core.Folder, Models"
+    ]
+    assert folders, "no management folder in the generated .apsimx"
+    assert folders[0].get("Children")

@@ -48,7 +48,7 @@ jobs:
           python -m pip install --upgrade pip
           # The package itself, not just its dependencies: every test
           # here imports modfilegen, and pytest is how they are run.
-          pip install -e . pytest
+          pip install -e . pytest pytest-cov
           
       - name: 📊 Verify test databases exist
         run: |
@@ -171,7 +171,7 @@ jobs:
       - name: 📦 Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e . pytest
+          pip install -e . pytest pytest-cov
       
       - name: 📊 Create databases indexes
         run: |
