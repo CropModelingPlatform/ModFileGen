@@ -1803,25 +1803,35 @@ and linked to an issue or pull request when one exists.
 
 - [ ] Make `Test with pytest` blocking again in
   `python-package-conda.yml`. Its `continue-on-error: true` exists
-  because a fresh clone failed the adapted APSIM and legacy STICS tests;
-  the APSIM ones and `test_stics_txt_to_xml.py` now pass from a clean
-  worktree, so what remains is `test_dssatconverter.py`,
-  `test_sticsconverter.py`, `test_sticsconverter2.py` and
-  `test_tempopar*.py`. The committed `test_sticsconverter.py` does not
-  even import.
-- [ ] Rewrite `test_dssatconverter.py` on the session fixtures. It calls
-  `dssatconverter.main()` against `tests/data/MasterInput.db` and
-  `ModelsDictionaryArise.db`, both gitignored, so `directorypath` is
-  empty and `os.makedirs('')` raises on the runner. Eighteen DSSAT tests
-  already run on `masterinput_db`/`modelsdictionary_db`, and the DSSAT
-  cultivars are packaged, so the path exists -- it is what the three
-  APSIM tests just took.
+  because a fresh clone failed the adapted APSIM and legacy STICS tests.
+  A clean worktree is now at three failures, all of them signature
+  drift rather than missing data: `test_sticsconverter2.py` returns a
+  value from a test function, and `test_tempopar.py` and
+  `test_tempoparv6.py` pass a `sqlite3.Connection` where the converter
+  wants a path. `test_sticsconverter.py` was listed here as unable to
+  import; it imports and passes -- that reading came from a broken
+  editable install in a throwaway worktree, not from the code.
 - [ ] Decide what `tests/stics_txt_to_xml/*/generated_xml/` is for. No
   test compares against those files; they are a past run left in place,
   and only `general_parameters/` is read, as an input. Either make them
   expected outputs that a test asserts against, or delete them.
 
 ## Completed
+
+- [x] **The DSSAT converter tests run on the fixtures, engine run
+  included.** `test_dssatconverter.py` died on the runner at
+  `os.makedirs('')`, and the recorded reason -- a gitignored database --
+  was wrong twice over: `tests/data/MasterInput.db`,
+  `ModelsDictionaryArise.db` and `cultivars/` are tracked, and a tracked
+  file is not ignored. The cause was `tempDir`, whose default is `""`,
+  so the test only passed when another module had left one in
+  `GlobalVariables`. The opt-in engine run could not pass at all: that
+  database's `CropManagement` has nine columns and predates
+  `SeasonOrder` and `PlantOrder`, which `reject_an_association`
+  queries. It uses the built fixtures now, keeping the v047 cultivars
+  from `tests/data/cultivars/dssat` since the packaged set is v048
+  cassava. Four tests pass from a clean worktree, the real DSSAT run
+  among them.
 
 - [x] **The STICS text-to-XML fixtures are versioned, and the 54 MB that
   kept them out are gone.** Eight of the twenty tests in
