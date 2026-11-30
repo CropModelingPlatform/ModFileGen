@@ -4,50 +4,94 @@ on: [push, pull_request]
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    # Three platforms, because the branch exists for two of them: students
+    # must be able to run this on Windows and macOS with no administrator
+    # rights and no WSL. Until this matrix existed, a branch whose whole
+    # purpose was those platforms was tested on neither, and macOS had
+    # never been run by anyone.
+    runs-on: ${{ matrix.os }}
     strategy:
       matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ['3.9', '3.10', '3.11', '3.12']
       fail-fast: false
 
     steps:
     - name: Checkout
       uses: actions/checkout@v4
-    
+
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
         cache: 'pip'
-    
+
     - name: Install system dependencies
+      if: runner.os == 'Linux'
       run: |
         sudo apt-get update
         sudo apt-get install -y sqlite3
-    
+
     - name: Install Python dependencies
       run: |
-        python -m pip install --upgrade pip setuptools wheel
+        python -m pip install --upgrade pip setuptools wheel build
         pip install "numpy<2.0"  # Pin numpy to avoid 2.0 breaking changes
         pip install pandas joblib
         pip install pytest pytest-cov flake8
         pip install -e .
-    
+
     - name: Lint with flake8
       run: |
-        # Stop on syntax errors or undefined names
         flake8 src/modfilegen --count --select=E9,F63,F7,F82 --show-source --statistics
-        # Warnings (non-blocking)
         flake8 src/modfilegen --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-    
-    - name: Test with pytest
+
+    # Blocking, and the point of this matrix. These are what PyPI
+    # delivers and what works on a machine with no model engine
+    # installed, so a green tick here means a student can get started.
+    # The suite below stays non-blocking for the reason given there.
+    - name: The engine-free core must work
       run: |
-        pytest tests/ -v --cov=modfilegen --cov-report=term-missing
-      continue-on-error: true  # Some tests may need databases
-    
+        python -m pytest tests/test_run_config_file.py tests/test_run_estimation_options.py tests/test_engines_documentation.py tests/test_importer_contracts.py tests/test_importer_fixed_format.py tests/test_stics_workspace_import.py -q
+        python -m modfilegen.cli selftest
+        python -m modfilegen.cli fixture --out ci-data
+        python -m modfilegen.cli run --write-config ci-config.yaml
+
+    - name: A missing engine must be reported, not crash
+      shell: bash
+      run: |
+        # The one path every platform reaches without an engine: run has
+        # to say which engine is missing and where to get it, and exit 1.
+        set +e
+        python -m modfilegen.cli run --model dssat --version v48 \
+          --master-input ci-data/masterinput.db \
+          --models-dictionary ci-data/modelsdictionary.db \
+          --cultivars src/modfilegen/data_fixtures/cultivars/dssat \
+          --out ci-runs > engine.log 2>&1
+        status=$?
+        set -e
+        cat engine.log
+        if [ "$status" = "0" ]; then
+          echo "::notice::an engine was found on this runner"
+        elif [ "$status" = "1" ]; then
+          grep -qi "dssat" engine.log || { echo "the report does not name the engine"; exit 1; }
+        else
+          echo "run exited $status instead of reporting a missing engine"
+          exit 1
+        fi
+
+    - name: Test with pytest
+      # Non-blocking on purpose, and it should not stay that way. The
+      # repository carries adapted copies of some APSIM and legacy STICS
+      # tests that are deliberately not committed ("lot A" in
+      # HANDOVER.md), so a fresh clone fails them. Committing those, or
+      # marking them, is what would let this step block.
+      run: |
+        pytest tests/ -q --cov=modfilegen --cov-report=term-missing
+      continue-on-error: true
+
     - name: Check package can be built
       run: |
-        python setup.py sdist bdist_wheel
-        pip install dist/*.whl --force-reinstall
-        python -c "import modfilegen; print(f'ModFileGen version: {modfilegen.__version__}')"
-
+        python -m build
+        pip install --force-reinstall --no-deps --find-links dist agriscale
+        python -c "import modfilegen; print('agriscale version:', modfilegen.__version__)"
+        python -c "from modfilegen import run_config; assert run_config.PACKAGED.is_file(), run_config.PACKAGED"

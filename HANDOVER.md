@@ -528,8 +528,29 @@ them:
    the file-lock case.
 5. **PyPI.** Both artefacts build and pass `twine check`; the distribution
    is named `agriscale` while the import package stays `modfilegen`. The
-   version is still 1.0.0 and a PyPI version is never rewritten, so settle
-   1.0.0 or 1.1.0 first. The upload needs the maintainer's token.
+   the version is **1.1.0**, settled on 2026-11-30: 1.0.0 had been chosen
+   before the DSSAT import, the STICS import, the configuration file and
+   seven options existed, and a PyPI version is never rewritten, so the
+   number had to say something true. The upload needs the maintainer's
+   token.
+
+   The CI matrix is now ``ubuntu-latest``, ``windows-latest`` and
+   ``macos-latest`` across Python 3.9 to 3.12 -- twelve jobs -- and it
+   gained a step that **blocks**: the engine-free core, which is what PyPI
+   delivers. The full suite stays non-blocking for one reason only, and
+   it is fixable: lot A is not committed, so a fresh clone fails some
+   APSIM and legacy STICS tests. Committing those, or marking them, is
+   what would let that step block too.
+
+   The six files the blocking step runs were checked against the
+   **committed** ``tests/conftest.py`` rather than the adapted one: 141
+   pass. If you add a file to that list, check it the same way, or CI
+   will fail for everyone but you.
+
+   The wheel has been installed into a clean virtualenv and exercised on
+   Linux: ``selftest``, ``fixture``, ``--write-config`` and ``import``
+   all pass, no absolute path is compiled in, and no shipped module uses
+   syntax past 3.9. The first Windows and macOS runs will be the CI's.
 6. **The detailed soil path has no end-to-end coverage.** The fixture
    declares two `SoilLayers` rows for a soil whose `SoilOption` is `simple`,
    so they are never read. Setting it to `detailed` would exercise a path
