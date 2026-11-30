@@ -1801,7 +1801,43 @@ and linked to an issue or pull request when one exists.
   3.12, so the macOS 3.9 cell that first reported the mismatch no
   longer exists.
 
+- [ ] Make `Test with pytest` blocking again in
+  `python-package-conda.yml`. Its `continue-on-error: true` exists
+  because a fresh clone failed the adapted APSIM and legacy STICS tests;
+  the APSIM ones and `test_stics_txt_to_xml.py` now pass from a clean
+  worktree, so what remains is `test_dssatconverter.py`,
+  `test_sticsconverter.py`, `test_sticsconverter2.py` and
+  `test_tempopar*.py`. The committed `test_sticsconverter.py` does not
+  even import.
+- [ ] Rewrite `test_dssatconverter.py` on the session fixtures. It calls
+  `dssatconverter.main()` against `tests/data/MasterInput.db` and
+  `ModelsDictionaryArise.db`, both gitignored, so `directorypath` is
+  empty and `os.makedirs('')` raises on the runner. Eighteen DSSAT tests
+  already run on `masterinput_db`/`modelsdictionary_db`, and the DSSAT
+  cultivars are packaged, so the path exists -- it is what the three
+  APSIM tests just took.
+- [ ] Decide what `tests/stics_txt_to_xml/*/generated_xml/` is for. No
+  test compares against those files; they are a past run left in place,
+  and only `general_parameters/` is read, as an input. Either make them
+  expected outputs that a test asserts against, or delete them.
+
 ## Completed
+
+- [x] **The STICS text-to-XML fixtures are versioned, and the 54 MB that
+  kept them out are gone.** Eight of the twenty tests in
+  `tests/test_stics_txt_to_xml.py` failed on a fresh clone because
+  `tests/stics_txt_to_xml/` lived outside the repository, and the reason
+  given was the MasterInput database in the JavaSTICS workspace.
+  Measured, that reason was wrong: `convert_usm_directory_to_xml` reads
+  `SimUnitList`, `dailyobs`, `SummaryOutput` and `SticsDailyOutput`, and
+  not `SticsProfile` (19.9 MB) or `RAclimateD` (5.0 MB) -- the yearly
+  climate files come from each USM's own `climat.txt`. The fourth table
+  is queried through a table name built into the SQL, so grepping for it
+  does not find it. `trim_masterinput.py` now builds a 500 KB
+  `MasterInput_usms_test.db` and documents what it keeps and why; the
+  whole fixture is 2.0 MB and all twenty tests pass from a clean
+  worktree. `.gitattributes` exempts the tree from `eol=lf`, since the
+  plant files and `param_gen.xml` are genuinely CRLF.
 
 - [x] Make the full pytest suite blocking in the main CI workflow by
   removing `continue-on-error`, so test failures fail the GitHub job.
