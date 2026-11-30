@@ -45,9 +45,7 @@ jobs:
       - name: 📦 Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pandas numpy
-          # Install optional dependencies if available
-          pip install joblib || echo "joblib not available - will use fallback"
+          pip install -e . pytest
           
       - name: 📊 Verify test databases exist
         run: |
@@ -131,19 +129,27 @@ jobs:
           echo "Verifying Generated Files"
           echo "=========================================="
           
-          echo ""
+          if [ ! -d data/apsim ]; then
+            echo "::notice::No APSIM output directory. Check the preceding setup and test steps for the first failure."
+            exit 0
+          fi
+
           echo "Weather test outputs:"
-          ls -lh data/apsim/weather_test_output/ 2>/dev/null || echo "No weather outputs"
-          
-          echo ""
+          if [ -d data/apsim/weather_test_output ]; then
+            ls -lh data/apsim/weather_test_output/
+          else
+            echo "No weather outputs"
+          fi
+
           echo "APSIM test outputs (sample):"
-          find data/apsim/apsim_test_output/ -type f | head -20 || echo "No APSIM outputs"
-          
-          echo ""
+          if [ -d data/apsim/apsim_test_output ]; then
+            find data/apsim/apsim_test_output/ -type f | sed -n '1,20p'
+          else
+            echo "No APSIM outputs"
+          fi
+
           echo "Total files generated:"
           find data/apsim/ -type f | wc -l
-          
-          echo ""
           echo "Disk space used:"
           du -sh data/apsim/
       
@@ -186,15 +192,6 @@ jobs:
           echo "- OS: Ubuntu Latest" >> $GITHUB_STEP_SUMMARY
           echo "- Runner: ${{ runner.os }}" >> $GITHUB_STEP_SUMMARY
       
-      - name: 🧹 Cleanup (keep artifacts small)
-        if: always()
-        run: |
-          # Keep only a sample of outputs for artifacts
-          if [ -d "data/apsim/apsim_test_output" ]; then
-            # Keep only first 10 simulation directories
-            cd data/apsim/apsim_test_output
-            ls -d */ | tail -n +11 | xargs rm -rf
-          fi
 
   test-examples:
     name: Test APSIM Examples
@@ -215,7 +212,7 @@ jobs:
       - name: 📦 Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pandas numpy joblib
+          pip install -e . pytest
       
       - name: 📊 Create databases indexes
         run: |
