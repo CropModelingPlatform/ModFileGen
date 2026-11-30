@@ -451,7 +451,7 @@ SOLS = """<?xml version="1.0" encoding="UTF-8"?>
     <param format="real" max="1000.0" min="10.0" nom="obstarac">200.0000</param>
     <param format="real" max="20.0" min="8.0" nom="CsurNsol">9.0</param>
     <param format="real" max="50.0" min="0.0" nom="q0">12.0000</param>
-    <option choix="2" nom="pebbles"><choix code="1" nom="yes"/><choix code="2" nom="no"/></option>
+    <option choix="2" nom="pebbles" nomParam="codecailloux"><choix code="1" nom="yes"/><choix code="2" nom="no"/></option>
     <tableau_entete nb_colonnes="8"><colonne nom="epc"/></tableau_entete>
     <tableau nb_colonnes="8" nom="layer 1">
       <colonne nom="epc">20.00</colonne><colonne nom="HCCF">46.80</colonne>
@@ -548,7 +548,8 @@ def test_a_model_default_is_kept_apart_from_a_measurement(soils):
     assert "q0" not in soils.measured
     assert set(soils.measured) == {
         "clay", "OrganicNStock", "pH", "albedo", "SoilRDepth"}
-    assert soils.options["pebbles"] == "2"
+    # Keyed by nomParam, the name the writer uses, not by the label.
+    assert soils.options["codecailloux"] == "2"
 
 
 def test_a_soil_a_usm_names_is_found_or_refused_by_name(tmp_path):
@@ -576,3 +577,228 @@ def test_every_soil_of_the_example_workspace_reads():
     assert with_ratio == ["A13_SC", "A12RA_SC", "Miscanthus"]
     assert all(soil.organic_carbon is None for soil in found
                if soil.name not in with_ratio)
+
+
+# --- the initial conditions ------------------------------------------------
+
+
+INI = """<?xml version="1.0" encoding="UTF-8"?>
+<initialisations version="11.0">
+  <nbplantes>1</nbplantes>
+  <plante dominance="1">
+    <stade0>snu</stade0><lai0>0.0</lai0><magrain0>0.0</magrain0><zrac0>0.0</zrac0>
+  </plante>
+  <plante dominance="2">
+    <stade0/><lai0/><magrain0/><zrac0/>
+  </plante>
+  <sol>
+    <Hinitf><horizon nh="1">23.5</horizon><horizon nh="2">21.6</horizon>
+      <horizon nh="3">0.0</horizon><horizon nh="4">0.0</horizon>
+      <horizon nh="5">0.0</horizon></Hinitf>
+    <NO3initf><horizon nh="1">32.0</horizon><horizon nh="2">12.0</horizon>
+      <horizon nh="3">0.0</horizon><horizon nh="4">0.0</horizon>
+      <horizon nh="5">0.0</horizon></NO3initf>
+    <NH4initf><horizon nh="1">1.5</horizon><horizon nh="2">0.0</horizon>
+      <horizon nh="3">0.0</horizon><horizon nh="4">0.0</horizon>
+      <horizon nh="5">0.0</horizon></NH4initf>
+  </sol>
+  <snow><Sdepth0>0.0</Sdepth0><Sdry0>0.0</Sdry0><Swet0>0.0</Swet0><ps0>0.0</ps0></snow>
+</initialisations>
+"""
+
+
+def test_an_initial_water_content_needs_the_soil_to_be_read(tmp_path, soils):
+    """The writer computes Hinitf as (Wwp + WStockinit * (Wfc - Wwp) / 100)
+    / bd, so the file holds a gravimetric content while MasterInput holds
+    a percentage of the layer's available water. Inverting it needs that
+    layer's wilting point, field capacity and bulk density, which live in
+    the soil and not here -- the same dependency the DSSAT import has."""
+    from modfilegen.Importer.SticsImporter.initial import (
+        available_water_percent, read_initial_conditions)
+
+    initial = read_initial_conditions(
+        _write(tmp_path / "x_ini.xml", INI), soils.layers)
+
+    assert initial.problems == ()
+    first = initial.layers[0]
+    layer = soils.layers[0]
+    assert first.gravimetric_water == 23.5
+    assert first.water_percent == pytest.approx(available_water_percent(
+        23.5, layer.wilting_point, layer.field_capacity, layer.bulk_density))
+    assert first.nitrate == 32.0
+    assert first.ammonium == 1.5
+    # The depths come from the soil, which is the only place they are.
+    assert (first.upper, first.lower) == (0.0, 20.0)
+
+
+def test_a_horizon_past_the_soils_layers_is_padding(tmp_path, soils):
+    """A file always carries five horizons and a soil rarely has five
+    layers: the writer pads with zeros, so a horizon beyond the soil is
+    padding and not a measurement of zero water."""
+    from modfilegen.Importer.SticsImporter.initial import read_initial_conditions
+
+    initial = read_initial_conditions(
+        _write(tmp_path / "x_ini.xml", INI), soils.layers)
+
+    assert len(initial.layers) == 2            # the soil's layers
+    assert initial.padding_horizons == 3
+
+
+def test_the_padding_plant_block_of_an_ini_is_not_a_plant(tmp_path, soils):
+    from modfilegen.Importer.SticsImporter.initial import read_initial_conditions
+
+    initial = read_initial_conditions(
+        _write(tmp_path / "x_ini.xml", INI), soils.layers)
+
+    assert len(initial.plants) == 2
+    assert [p.dominance for p in initial.grown_plants] == [1]
+    assert initial.grown_plants[0].values["stade0"] == "snu"
+    assert initial.snow["Sdepth0"] == "0.0"
+
+
+def test_a_layer_with_no_available_water_is_reported(tmp_path):
+    """Wwp equal to Wfc would divide by zero rather than give 0 %."""
+    from modfilegen.Importer.SticsImporter.initial import read_initial_conditions
+    from modfilegen.Importer.SticsImporter.soil import SoilLayer
+
+    flat = (SoilLayer(1, 20.0, 0.0, 20.0, 1.0, 30.0, 30.0, 0.0, {}),)
+
+    initial = read_initial_conditions(
+        _write(tmp_path / "x_ini.xml", INI), flat)
+
+    assert initial.layers[0].water_percent is None
+    assert "no available water" in initial.problems[0]
+
+
+@needs_example
+def test_every_initialisation_file_of_the_example_reads():
+    """48 USMs, each against its own soil, with nothing unreadable."""
+    from modfilegen.Importer.SticsImporter.initial import read_initial_conditions
+    from modfilegen.Importer.SticsImporter.soil import find_soil
+
+    read = problems = padding = 0
+    for usm in read_workspace(EXAMPLE).usms:
+        if not usm.initialization_file:
+            continue
+        soil = find_soil(usm.soil_name, EXAMPLE / "sols.xml")
+        initial = read_initial_conditions(
+            EXAMPLE / usm.initialization_file, soil.layers)
+        read += 1
+        problems += len(initial.problems)
+        padding += initial.padding_horizons
+
+    assert (read, problems) == (48, 0)
+    assert padding == 30
+
+
+# --- the technical files ---------------------------------------------------
+
+
+@needs_example
+def test_every_technical_file_of_the_example_reads():
+    """48 files and 538 dated operations, with nothing unreadable."""
+    from collections import Counter
+    from modfilegen.Importer.SticsImporter.technical import read_technical
+
+    counts = Counter()
+    problems = 0
+    spellings = Counter()
+    for path in sorted(EXAMPLE.glob("*_tec.xml")):
+        technical = read_technical(path)
+        problems += len(technical.problems)
+        assert technical.sowing_day is not None, path.name
+        for name, family in technical.families.items():
+            if family.interventions:
+                counts[name] += len(family.interventions)
+                if name == "irrigation":
+                    spellings[family.date_column] += 1
+
+    assert problems == 0
+    assert dict(counts) == {
+        "irrigation": 384, "fertilisation": 76, "tillage": 43,
+        "residues": 25, "cutting": 10,
+    }
+    # The same column, spelled with a capital I in 20 files and a
+    # lower-case L in 5. Accepting one spelling would drop every
+    # irrigation of the other five in silence.
+    assert dict(spellings) == {
+        "julapI_or_sum_upvt": 20, "julapl_or_sum_upvt": 5}
+
+
+@needs_example
+def test_an_intervention_is_a_row_and_not_a_column_of_its_table():
+    """In sols.xml a <tableau> is one row; in a technical file the <ta> is
+    the table and its <intervention> children are the rows. Reading the
+    columns of a <ta> in one pass would flatten sixteen irrigations into
+    one."""
+    from modfilegen.Importer.SticsImporter.technical import read_technical
+
+    technical = read_technical(EXAMPLE / "Mais_tec.xml")
+    irrigation = technical.families["irrigation"]
+
+    assert len(irrigation.interventions) == 16
+    assert [i.day for i in irrigation.interventions][:3] == [178, 185, 193]
+    assert irrigation.interventions[0].number("amount") == 20.0
+    assert technical.sowing_day == 117
+
+
+def test_a_date_in_degree_days_is_refused_rather_than_read_as_a_day(tmp_path):
+    """codedateappH2O chooses between "in sum of upvt" and "in julian
+    days". All 48 technical files of the example use julian days, and a
+    degree-day sum stored as a day of year would place an irrigation at
+    day 1200."""
+    from modfilegen.Importer.SticsImporter.technical import read_technical
+
+    path = _write(tmp_path / "x_tec.xml", """<?xml version="1.0"?>
+<fichiertec version="11.0">
+  <formalisme nom="irrigation">
+    <option choix="1" nom="date of irrigation" nomParam="codedateappH2O">
+      <choix code="1" nom="in sum of upvt"/><choix code="2" nom="in julian days"/>
+    </option>
+    <ta nb_interventions="1" nom="water inputs">
+      <ta_entete nb_colonnes="2">
+        <colonne nom="julapI_or_sum_upvt"/><colonne nom="amount"/>
+      </ta_entete>
+      <intervention nb_colonnes="2">
+        <colonne nom="julapI_or_sum_upvt">1200</colonne>
+        <colonne nom="amount">20.00</colonne>
+      </intervention>
+    </ta>
+  </formalisme>
+</fichiertec>
+""")
+
+    technical = read_technical(path)
+
+    assert technical.families["irrigation"].date_mode == "sum of upvt"
+    assert technical.families["irrigation"].interventions[0].day is None
+    assert "not in julian days" in technical.problems[0]
+
+
+# --- the stations ----------------------------------------------------------
+
+
+@needs_example
+def test_every_station_file_of_the_example_reads():
+    """31 files, each giving a latitude, with everything else an override."""
+    from modfilegen.Importer.SticsImporter.station import read_station
+
+    latitudes = []
+    problems = 0
+    for path in sorted(EXAMPLE.glob("*_sta.xml")):
+        station = read_station(path)
+        problems += len(station.problems)
+        if station.latitude is not None:
+            latitudes.append(station.latitude)
+
+    assert problems == 0
+    assert len(latitudes) == 31
+    assert min(latitudes) == -35.0 and max(latitudes) == 51.0
+
+    station = read_station(EXAMPLE / "climaisj_sta.xml")
+    assert station.latitude == 45.0
+    # Only latitude is a property of the place; zr, patm and the rest are
+    # model parameters the writer takes from the ModelsDictionary, so they
+    # belong in point overrides rather than in Coordinates.
+    assert "latitude" not in station.model_parameters
+    assert station.model_parameters["zr"] == "2.50000"

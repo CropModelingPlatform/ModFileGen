@@ -86,15 +86,22 @@ def read_bounds(element: ET.Element) -> Dict[str, Tuple[Optional[float], Optiona
 
 
 def read_options(element: ET.Element) -> Dict[str, str]:
-    """Every ``<option nom=..>`` under ``element``, as its ``choix``.
+    """Every ``<option>`` under ``element``, keyed by its parameter name.
 
-    The chosen code, not the label: ``choix="2"`` of an option whose
-    children are ``yes`` and ``no`` is what the model reads, and the
-    labels are the menu.
+    An option carries both: ``nomParam`` is the parameter the model
+    reads -- ``codecailloux``, ``codedateappH2O`` -- and ``nom`` is the
+    label a person sees, "pebbles" or "date of irrigation". The key is
+    ``nomParam``, because that is the name the writer uses and the only
+    one stable enough to look up; ``nom`` stands in where a file omits
+    it.
+
+    The value is the chosen ``choix`` code and not the label: ``"2"`` of
+    an option whose children are ``yes`` and ``no`` is what the model
+    reads, and the children are the menu it was picked from.
     """
     found: Dict[str, str] = {}
     for option in element.iter("option"):
-        name = option.get("nom")
+        name = option.get("nomParam") or option.get("nom")
         if name:
             found[name] = (option.get("choix") or "").strip()
     return found
