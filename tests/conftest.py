@@ -93,15 +93,19 @@ LEGACY_DATA_DIR = Path(__file__).resolve().parent / "data"
 def _legacy_copy(name, tmp_path):
     """Writable copy of a database from ``tests/data``, or skip the test.
 
-    ``tests/data/`` is gitignored except for ``MasterInput_bon_test.db``, so
-    these databases only exist on a developer machine. The copy matters
-    because the converters write to their input database: ``export()`` creates
-    indexes and switches it to WAL, which would otherwise show up as a change
-    to a versioned fixture.
+    ``.gitignore`` lists ``/tests/data/*``, but a file already tracked is not
+    ignored, so ``MasterInput.db``, ``ModelsDictionaryArise.db`` and
+    ``cultivars/`` are in a fresh clone while the other databases there are
+    not. The skip is therefore a safety net for a checkout that lacks one,
+    not the normal case.
+
+    The copy is what matters: the converters write to their input database --
+    ``export()`` creates indexes and switches it to WAL -- which would
+    otherwise show up as a change to a versioned file.
     """
     source = LEGACY_DATA_DIR / name
     if not source.exists():
-        pytest.skip(f"{source} is not available (tests/data is gitignored)")
+        pytest.skip(f"{source} is not available")
     return Path(shutil.copy2(source, tmp_path / name))
 
 
@@ -124,7 +128,7 @@ def legacy_cultivars():
     def folder(model):
         path = LEGACY_DATA_DIR / "cultivars" / model
         if not path.is_dir():
-            pytest.skip(f"{path} is not available (tests/data is gitignored)")
+            pytest.skip(f"{path} is not available")
         return path
 
     return folder
