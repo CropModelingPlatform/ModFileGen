@@ -590,7 +590,7 @@ variables:
         source_unit: mm
         scale: 1.0
         offset: 0.0
-        status: verified
+        status: ToBeChecked
   cumulative_transpiration:
     column: Transp
     description: Transpiration cumulee de la culture from planting to harvest
@@ -808,17 +808,14 @@ variables:
         status: verified
       stics:
         source: mod_rapport.sti
-        fields:
-        - azomes
-        - ammomes
-        operation: sum
+        fields: SMN
         source_unit: kgN/ha
         scale: 1.0
         offset: 0.0
         status: verified
       sticsv11:
         source: mod_rapport.sti
-        field: SMNmes
+        field: SMN
         source_unit: kgN/ha
         scale: 1.0
         offset: 0.0
@@ -837,7 +834,7 @@ variables:
         source_unit: kgN/ha
         scale: 1.0
         offset: 0.0
-        status: verified
+        status: ToBeChecked
       stics:
         source: mod_rapport.sti
         field: N_mineralisation
