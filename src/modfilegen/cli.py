@@ -1,4 +1,4 @@
-"""The ``agriscale`` command line.
+"""The ``agriscale`` platform command line.
 
 A notebook is a poor way to check an installation: it gives no exit code,
 needs its paths edited by hand, and says nothing useful when a model engine
