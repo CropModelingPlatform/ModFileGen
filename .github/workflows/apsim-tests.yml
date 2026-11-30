@@ -22,7 +22,8 @@ jobs:
     
     strategy:
       matrix:
-        python-version: ['3.9', '3.10', '3.11', '3.12']
+        # 3.9 is end of life and has no build for Ubuntu 26.04.
+        python-version: ['3.10', '3.11', '3.12']
       fail-fast: false  # Continue testing other versions even if one fails
     
     steps:
@@ -45,9 +46,9 @@ jobs:
       - name: 📦 Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pandas numpy
-          # Install optional dependencies if available
-          pip install joblib || echo "joblib not available - will use fallback"
+          # The package itself, not just its dependencies: every test
+          # here imports modfilegen, and pytest is how they are run.
+          pip install -e . pytest
           
       - name: 📊 Verify test databases exist
         run: |
@@ -71,59 +72,14 @@ jobs:
           mkdir -p data/apsim/weather_test_output
           mkdir -p data/apsim/example_output
       
-      - name: 🧪 Run weather creation tests
+      - name: 🧪 Run the APSIM tests
         run: |
           echo "=========================================="
-          echo "Testing Weather File Creation"
+          echo "APSIM converter test suite"
           echo "=========================================="
-          python tests/apsim/test_weather_creation.py
-        continue-on-error: false
-      
-      - name: 🧪 Run main APSIM converter tests
-        run: |
-          echo "=========================================="
-          echo "Testing Main APSIM Converter"
-          echo "=========================================="
-          python tests/apsim/test_apsim_main.py
-        timeout-minutes: 10
-        continue-on-error: false
-      
-      - name: 🧪 Run weather converter unit tests
-        if: always()  # Run even if previous tests failed
-        run: |
-          echo "=========================================="
-          echo "Testing Weather Converter Units"
-          echo "=========================================="
-          python tests/apsim/test_apsimweather.py || echo "Weather tests not available"
-        continue-on-error: true
-      
-      - name: 🧪 Run initialization converter tests
-        if: always()
-        run: |
-          echo "=========================================="
-          echo "Testing Initialization Converter"
-          echo "=========================================="
-          python tests/apsim/test_apsiminit.py
-        continue-on-error: false
-      
-      - name: 🧪 Run soil converter unit tests
-        if: always()
-        run: |
-          echo "=========================================="
-          echo "Testing Soil Converter Units"
-          echo "=========================================="
-          python tests/apsim/test_apsimsoil.py || echo "Soil tests not available"
-        continue-on-error: true
-      
-      - name: 🧪 Run management converter unit tests
-        if: always()
-        run: |
-          echo "=========================================="
-          echo "Testing Management Converter Units"
-          echo "=========================================="
-          python tests/apsim/test_apsimmanagement.py || echo "Management tests not available"
-        continue-on-error: true
-      
+          python -m pytest tests/apsim -q
+        timeout-minutes: 15
+
       - name: 📊 Check generated files
         if: always()
         run: |
@@ -215,15 +171,15 @@ jobs:
       - name: 📦 Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pandas numpy joblib
+          pip install -e . pytest
       
       - name: 📊 Create databases indexes
         run: |
           echo "Creating database indexes for performance..."
-          sqlite3 tests/data/MasterInput_bon_test.db << EOF
-          CREATE INDEX IF NOT EXISTS idx_idPoint_year ON RaClimateD (idPoint, year);
-          CREATE INDEX IF NOT EXISTS idx_idPoint ON RaClimateD (idPoint);
-          PRAGMA optimize;
+          sqlite3 tests/data/MasterInput_bon_test.db \
+            "CREATE INDEX IF NOT EXISTS idx_idPoint_year ON RaClimateD (idPoint, year);
+             CREATE INDEX IF NOT EXISTS idx_idPoint ON RaClimateD (idPoint);
+             PRAGMA optimize;"
       
       - name: 🧪 Run weather usage examples
         run: |

@@ -36,6 +36,13 @@ First release on PyPI, as ``agriscale``. The import package stays
 * Windows and macOS without administrator rights and without WSL: no
   absolute path is compiled in, and the packaged fixture lets a first run
   happen with nothing else downloaded.
+* A Windows path typed in Git Bash is recognised when the shell has eaten
+  its backslashes, instead of writing the output to a drive-relative path
+  nobody asked for; ``selftest`` and ``fixture`` name the directory they
+  wrote to.
+* Python 3.10 is the minimum. 3.9 reached end of life in October 2025 and
+  is no longer built for the current Ubuntu runner, so it is no longer
+  claimed.
 
 ModFileGen(2023-03-25)
 ---------------------------------------

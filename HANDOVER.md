@@ -535,7 +535,7 @@ them:
    token.
 
    The CI matrix is now ``ubuntu-latest``, ``windows-latest`` and
-   ``macos-latest`` across Python 3.9 to 3.12 -- twelve jobs -- and it
+   ``macos-latest`` across Python 3.10 to 3.12 -- nine jobs -- and it
    gained a step that **blocks**: the engine-free core, which is what PyPI
    delivers. The full suite stays non-blocking for one reason only, and
    it is fixable: lot A is not committed, so a fresh clone fails some
@@ -550,7 +550,8 @@ them:
    The wheel has been installed into a clean virtualenv and exercised on
    Linux: ``selftest``, ``fixture``, ``--write-config`` and ``import``
    all pass, no absolute path is compiled in, and no shipped module uses
-   syntax past 3.9. The first Windows and macOS runs will be the CI's.
+   syntax past 3.9, which is below the 3.10 the package now requires.
+   The first Windows and macOS runs will be the CI's.
 6. **The detailed soil path has no end-to-end coverage.** The fixture
    declares two `SoilLayers` rows for a soil whose `SoilOption` is `simple`,
    so they are never read. Setting it to `detailed` would exercise a path

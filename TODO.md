@@ -1797,7 +1797,27 @@ and linked to an issue or pull request when one exists.
   convenience that cost a usable matrix. Move it to
   `publish-to-pypi.yml` once the cause is known.
 
+  Only one job still exercises it on macOS: the matrix is now 3.10 to
+  3.12, so the macOS 3.9 cell that first reported the mismatch no
+  longer exists.
+
 ## Completed
+
+- [x] **Nine CI jobs that can actually run, and a package that promises
+  what it tests.** `ubuntu-latest` became Ubuntu 26.04, for which
+  `actions/python-versions` publishes no 3.9 build, so every Ubuntu job
+  died at *Set up Python* -- and pinning the image to 24.04 only deferred
+  the question, since 3.9 reached end of life in October 2025. Python 3.9
+  is dropped instead: the matrix is `ubuntu-latest`, `windows-latest` and
+  `macos-latest` across 3.10, 3.11 and 3.12, nothing is pinned to an
+  image that will age out in silence, and `requires-python` is `>=3.10`
+  with the 3.9 classifier removed so the wheel does not advertise a
+  version no job tests. The APSIM workflow installs the package and
+  `pytest` rather than three of its dependencies -- every test there
+  imports `modfilegen` -- and runs one `pytest tests/apsim` step in place
+  of six script steps, three of which swallowed their own failures and
+  could not turn the job red. Its `sqlite3` heredoc was also unterminated
+  and is now a quoted argument.
 
 - [x] **A Windows path typed in Git Bash lost its separators and the output
   went elsewhere, in silence.** A backslash escapes the next character in
