@@ -369,15 +369,22 @@ def load_static_stics_files(package):
 def create_context(
     mi, md, directory_path, temp_dir, pltfolder, package, dt,
     soil_ids=None, q0_strategy="default", management_ids=None, point_ids=None,
-    stics_executable=None,
+    stics_executable=None, albedo_strategy="measured", output_options=None,
 ):
     template_rap, var, prof = load_static_stics_files(package)
+    # Resolved in main() and handed down, like the executable and the
+    # strategies: GlobalVariables does not cross into a loky worker, so
+    # read here they would always be the module defaults -- no catalogue
+    # and "legacy" -- and the output configuration would take effect at
+    # one thread and not above it. rap.mod is a generated input, so the
+    # difference is in what STICS is asked to write.
+    options = output_options or {}
     output_configuration = OutputConfiguration.from_files(
-        GlobalVariables.get("outputVariablesConfig"),
-        GlobalVariables.get("outputSelectionsConfig"),
-        GlobalVariables.get("profileVariablesConfig"),
+        options.get("outputVariablesConfig"),
+        options.get("outputSelectionsConfig"),
+        options.get("profileVariablesConfig"),
     )
-    output_selection = GlobalVariables.get("outputSelection", "legacy")
+    output_selection = options.get("outputSelection", "legacy")
     rap = build_rap_mod(
         output_configuration, output_selection, template_rap, model="sticsv11"
     )
@@ -425,7 +432,8 @@ def create_context(
     )
     context["coordinate_resolver"] = CoordinateResolver(context["master"])
     context["coordinate_resolver"].prefetch(set(point_ids or ()))
-    context["soil_repository"] = SoilDataRepository(context["master"])
+    context["soil_repository"] = SoilDataRepository(
+        context["master"], albedo_strategy=albedo_strategy)
     context["soil_repository"].prefetch(soil_ids)
     context["irrigation_repository"] = IrrigationRepository(context["master"])
     context["irrigation_repository"].prefetch_managements(
@@ -652,6 +660,7 @@ def process_simulation(
 def process_simulation_batch(
     simulations, mi, md, directory_path, temp_dir, pltfolder, package, dt,
     dailyoutput=0, q0_strategy="default", stics_executable=None,
+    albedo_strategy="measured", output_options=None,
 ):
     """Process several simulations with one shared, prefetched context."""
     context = create_context(
@@ -661,6 +670,8 @@ def process_simulation_batch(
         point_ids={simulation["idPoint"] for simulation in simulations},
         q0_strategy=q0_strategy,
         stics_executable=stics_executable,
+        albedo_strategy=albedo_strategy,
+        output_options=output_options,
     )
     try:
         return [
@@ -688,6 +699,14 @@ def main(simulations=None):
     dt = int(GlobalVariables.get("dt", 0))
     dailyoutput = int(GlobalVariables.get("dailyoutput", 0))
     q0_strategy = GlobalVariables.get("sticsv11Q0Strategy", "default")
+    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
+    output_options = {
+        name: GlobalVariables.get(name)
+        for name in ("outputVariablesConfig", "outputSelectionsConfig",
+                     "profileVariablesConfig")
+    }
+    output_options["outputSelection"] = GlobalVariables.get(
+        "outputSelection", "legacy")
 
     if not mi or not md:
         raise ValueError("dbMasterInput and dbModelsDictionary must be configured")
@@ -712,6 +731,7 @@ def main(simulations=None):
         delayed(process_simulation_batch)(
             batch, mi, md, directory_path, temp_dir, pltfolder, package, dt,
             dailyoutput, q0_strategy, sticsrunner.resolve_executable(),
+            albedo_strategy, output_options,
         )
         for batch in batches
     )

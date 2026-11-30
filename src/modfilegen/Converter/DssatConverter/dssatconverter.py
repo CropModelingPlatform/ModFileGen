@@ -228,6 +228,7 @@ def process_chunk(*args):
     # worker, so a worker that looked it up itself would always get the
     # default.
     dssat_executable = options[0] if options else None
+    albedo_strategy = options[1] if len(options) > 1 else "measured"
     tmp_csv = os.path.join(directoryPath, f"chunk_{idx}.csv")
     tmp_daily_csv = os.path.join(directoryPath, f"chunk_{idx}_dssat_daily.csv")
     for stale_file in (tmp_csv, tmp_daily_csv):
@@ -247,7 +248,8 @@ def process_chunk(*args):
     coordinate_resolver.prefetch(row["idPoint"] for row in chunk)
     # Soils and their parameters are read once per chunk, not per simulation.
     soil_ids = {row["idsoil"] for row in chunk}
-    soil_repository = SoilDataRepository(MasterInput_Connection)
+    soil_repository = SoilDataRepository(
+        MasterInput_Connection, albedo_strategy=albedo_strategy)
     soil_repository.prefetch(soil_ids)
     parameter_resolver = ParameterResolver(ModelDictionary_Connection, MasterInput_Connection)
     parameter_resolver.prefetch("dssat", dssatsoilconverter.PARAMETER_TABLES, soil_ids)
@@ -565,7 +567,12 @@ def main():
     del data  # Free original data list after chunking
     
     dssat_executable = dssatrunner.resolve_executable(dssat_version)
-    args_list = [(chunk, mi, md, directoryPath, pltfolder, dt, thirdyear, tempDir, idx, dailyoutput,dssat_version, dssat_executable) for idx, chunk in enumerate(chunks)]
+    # albedoStrategy rides in the tuple for the same reason the
+    # executable does: GlobalVariables does not cross into a loky
+    # worker, so a worker that looked it up would always read
+    # "measured" and SALB would change with --threads.
+    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
+    args_list = [(chunk, mi, md, directoryPath, pltfolder, dt, thirdyear, tempDir, idx, dailyoutput,dssat_version, dssat_executable, albedo_strategy) for idx, chunk in enumerate(chunks)]
     del chunks  # Free chunks list after creating args_list
     
     try:

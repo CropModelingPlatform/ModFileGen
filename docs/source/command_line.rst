@@ -124,10 +124,46 @@ can name. Raise them once a run succeeds.
    A worker is a separate process that re-imports the package, so it sees
    the ``GlobalVariables`` defaults and never what a notebook set. The
    engine path is therefore resolved before the workers start, which is why
-   ``--executable`` works with ``--threads`` above 1.
+   ``--executable`` works with ``--threads`` above 1. **Every option below
+   is resolved the same way and handed to the workers**, which is what
+   makes a result independent of ``--threads``. An option set in a
+   notebook rather than on the command line is not: it reaches the parent
+   and stops there.
 
 ``--daily-output`` adds the daily series to the summary output. It is off by
 default because it is the bulk of what a run writes.
+
+Estimation and output choices
+-----------------------------
+
+``--albedo-strategy`` chooses the soil albedo, for every model.
+``measured`` (the default) takes ``Soil.albedo``; ``texture``
+re-estimates it from ``Soil.SoilTextureType``, through the table in
+:doc:`configuration`. It is the only control over the albedo.
+
+``--q0-strategy`` chooses STICS v11's ``q0``. ``default`` takes the
+ModelsDictionary value; ``computed`` derives it from the soil's sand and
+clay.
+
+``--third-year`` asks the DSSAT standard mode to also write the weather
+file of the second year after the simulation start year.
+
+``--output-selection`` chooses which shared output variables reach
+``SummaryOutput``, and ``--output-variables``,
+``--output-selections`` and ``--profile-variables`` name the catalogue
+files that define them. See :doc:`output_configuration`. A catalogue the
+option names and the disk does not hold stops the run before anything is
+generated.
+
+.. note::
+
+   These were reachable only from Python until they were options, by
+   setting ``GlobalVariables`` before calling a converter. Two of them did
+   not survive a parallel run: ``albedoStrategy`` was read inside a
+   worker, so the generated ``SALB`` came out 0.28 at ``--threads 1`` and
+   0.30 at 4 for the same request, and the STICS v11 successive path read
+   the output catalogues in a worker as well. Both are now resolved before
+   the workers start, like the engine path.
 
 ``--temp`` places the scratch directory somewhere other than ``<out>/temp``.
 Two reasons to use it: a disk with room for the intermediate USM

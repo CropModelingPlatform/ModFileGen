@@ -11,7 +11,23 @@ class SticsParamSolConverter(Converter):
     def __init__(self):
         super().__init__()
 
-    def export(self, directory_path, ModelDictionary_Connection, master_input_connection, usmdir):
+    def export(self, directory_path, ModelDictionary_Connection,
+               master_input_connection, usmdir, albedo_strategy=None):
+        """``albedo_strategy`` is passed in and not looked up.
+
+        ``GlobalVariables`` does not cross into a loky worker and this
+        writer runs in one, so a lookup here would always read
+        "measured" and the albedo would change with --threads. ``None``
+        keeps the lookup for a caller outside a worker.
+        """
+        strategy = (
+            albedo_strategy if albedo_strategy is not None
+            else GlobalVariables.get("albedoStrategy", "measured")
+        )
+
+        def albedo(row):
+            return soil_albedo(row, strategy)
+
         file_name = "param.sol"
         fileContent = ""
         ST = path_parts(directory_path)
@@ -32,7 +48,7 @@ class SticsParamSolConverter(Converter):
                 "     1  ","Sol", f"{row['Clay']:.1f}", f"{row['OrganicNStock']:.4f}",
                 f"{float(defaults['profhum']):.4f}", f"{float(defaults['calc']):.4f}",
                 f"{row['pH']:.4f}", f"{float(defaults['concseuil']):.4f}",
-                f"{soil_albedo(row, GlobalVariables.get('albedoStrategy', 'measured')):.4f}",
+                f"{albedo(row):.4f}",
                 f"{float(defaults['q0']):.4f}",
                 f"{row['RunoffCoefBSoil']:.4f}", f"{row['SoilRDepth']:.4f}",
                 f"{float(defaults['pluiebat']):.4f}", f"{float(defaults['mulchbat']):.4f}",

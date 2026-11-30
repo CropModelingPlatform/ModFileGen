@@ -923,6 +923,7 @@ def process_chunk(*args):
     # Resolved in main(): GlobalVariables does not cross into a loky worker,
     # so a worker that looked it up itself would always get the default.
     stics_executable = options[2] if len(options) > 2 else None
+    albedo_strategy = options[3] if len(options) > 3 else "measured"
     dataframes = []
     # Apply series of functions to each row in the chunk
     weathertable = {}
@@ -955,7 +956,8 @@ def process_chunk(*args):
         "sticsv11", {"station"},
         {row["idPoint"] for row in chunk if row["idPoint"] is not None},
     )
-    soil_repository = SoilDataRepository(MasterInput_Connection)
+    soil_repository = SoilDataRepository(
+        MasterInput_Connection, albedo_strategy=albedo_strategy)
     soil_repository.prefetch(soil_ids)
     irrigation_repository = IrrigationRepository(MasterInput_Connection)
     irrigation_repository.prefetch_managements(
@@ -1283,6 +1285,7 @@ def _main_standard(simulations=None):
     dt = GlobalVariables.get("dt", 1)
     dailyoutput = int(GlobalVariables.get("dailyoutput", 0))
     q0_strategy = GlobalVariables.get("sticsv11Q0Strategy", "default")
+    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
     parts = GlobalVariables.get("parts", 1)
     tempDir = GlobalVariables.get("tempDir")
     package = GlobalVariables.get("package")
@@ -1328,7 +1331,8 @@ def _main_standard(simulations=None):
     stics_executable = sticsrunner.resolve_executable()
     args_list = [
         (chunk, mi, md, tpv6, tppar, directoryPath, pltfolder, rap, var, prof,
-         dt, tempDir, dailyoutput, q0_strategy, stics_executable)
+         dt, tempDir, dailyoutput, q0_strategy, stics_executable,
+         albedo_strategy)
         for chunk in chunks
     ]
     del chunks  # Free chunks list after creating args_list

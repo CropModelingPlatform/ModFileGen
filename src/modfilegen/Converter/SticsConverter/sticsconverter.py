@@ -904,6 +904,10 @@ def process_chunk(*args):
     mem_before = proc.memory_info().rss / 1024**2  # MB
     mem_peak = mem_before
     chunk, mi, md, tpv6,tppar, directoryPath,pltfolder, rap, var, prof, dt, tempDir, idx, dailyoutput, *options = args
+    # Resolved in main(): GlobalVariables does not cross into a loky
+    # worker, so a worker that looked these up would always get the
+    # defaults.
+    albedo_strategy = options[1] if len(options) > 1 else "measured"
     # Resolved in main(): GlobalVariables does not cross into a loky worker,
     # so a worker that looked it up itself would always get the default.
     stics_executable = options[0] if options else None
@@ -967,7 +971,10 @@ def process_chunk(*args):
             soilid =  row["idsoil"]
             if soilid not in soiltable:
                 paramsolconverter = sticsparamsolconverter.SticsParamSolConverter()
-                r1 = paramsolconverter.export(simPath, ModelDictionary_Connection, MasterInput_Connection, usmdir)
+                r1 = paramsolconverter.export(
+                    simPath, ModelDictionary_Connection,
+                    MasterInput_Connection, usmdir,
+                    albedo_strategy=albedo_strategy)
                 del paramsolconverter  # Free converter
                 stationconverter = sticsstationconverter.SticsStationConverter()
                 r2 = stationconverter.export(simPath, ModelDictionary_Connection, MasterInput_Connection, rap, var, prof, usmdir)         
@@ -1380,7 +1387,8 @@ def main():
     del data  # Free original data list after chunking
     # Create a Pool of worker processes
     stics_executable = sticsrunner.resolve_executable()
-    args_list = [(chunk,mi, md, tpv6,tppar,directoryPath,pltfolder, rap, var, prof, dt, tempDir, idx, dailyoutput, stics_executable) for idx, chunk in enumerate(chunks)]
+    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
+    args_list = [(chunk,mi, md, tpv6,tppar,directoryPath,pltfolder, rap, var, prof, dt, tempDir, idx, dailyoutput, stics_executable, albedo_strategy) for idx, chunk in enumerate(chunks)]
     del chunks  # Free chunks list after creating args_list
     gc.collect()
 

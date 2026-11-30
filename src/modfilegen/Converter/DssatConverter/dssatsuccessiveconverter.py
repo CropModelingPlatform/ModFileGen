@@ -1192,7 +1192,7 @@ def generate_successive_rotations(group, context, sequence_dir):
 
 def create_context(
     mi, md, directory_path, pltfolder, dt, dailyoutput, dssat_version="v47",
-    dssat_executable=None,
+    dssat_executable=None, albedo_strategy="measured",
 ):
     return {
         "directory_path": directory_path,
@@ -1200,6 +1200,7 @@ def create_context(
         "dt": dt,
         "dailyoutput": dailyoutput,
         "dssat_version": dssat_version,
+        "albedo_strategy": albedo_strategy,
         # Resolved in main(): GlobalVariables does not cross into a loky
         # worker, so a worker that looked it up itself would always get the
         # default.
@@ -1213,7 +1214,8 @@ def prefetch_soil_services(context, rows, coordinate_resolver):
     """Read soils, their DSSAT parameters and coordinates once for ``rows``."""
     soil_ids = {row["idsoil"] for row in rows}
     connection = context["master_input_connection"]
-    context["soil_repository"] = SoilDataRepository(connection)
+    context["soil_repository"] = SoilDataRepository(
+        connection, albedo_strategy=context.get("albedo_strategy", "measured"))
     context["soil_repository"].prefetch(soil_ids)
     context["parameter_resolver"] = ParameterResolver(
         context["model_dictionary_connection"], connection
@@ -1623,7 +1625,7 @@ def process_single_row(row, context, directory_path, sequence_dir):
 
 def process_successive_group(
     group, mi, md, directory_path, temp_dir, pltfolder, dt, dailyoutput,
-    dssat_version="v47", dssat_executable=None
+    dssat_version="v47", dssat_executable=None, albedo_strategy="measured",
 ):
     validate_successive_group(group)
     group_id = safe_group_id(group)
@@ -1634,7 +1636,7 @@ def process_successive_group(
 
     context = create_context(
         mi, md, directory_path, pltfolder, dt, dailyoutput, dssat_version,
-        dssat_executable,
+        dssat_executable, albedo_strategy,
     )
     try:
         coordinate_resolver = CoordinateResolver(context["master_input_connection"])
@@ -1712,6 +1714,7 @@ def main():
     dssat_version = GlobalVariables.get("dssat_version", "v47")
     batch_filename_for_version(dssat_version)
     dssat_executable = dssatrunner.resolve_executable(dssat_version)
+    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
     temp_dir = GlobalVariables.get("tempDir") or os.path.join(directory_path, "temp_dssat_successive")
 
     if not mi or not md:
@@ -1750,6 +1753,7 @@ def main():
                     dailyoutput,
                     dssat_version,
                     dssat_executable,
+                    albedo_strategy,
                 )
                 for group in groups
             )

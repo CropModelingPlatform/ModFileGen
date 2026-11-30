@@ -15,7 +15,7 @@ import os
 import re
 from pathlib import Path, PurePath
 
-from modfilegen import GlobalVariables, engines
+from modfilegen import GlobalVariables, engines, soil_repository
 
 
 class Model:
@@ -104,6 +104,11 @@ def _existing(path, what):
     return resolved
 
 
+def _catalogue(path):
+    """An existing catalogue file, or ``None`` when the option was absent."""
+    return None if path is None else str(_existing(path, "the catalogue file"))
+
+
 def settings(arguments):
     """The ``GlobalVariables`` this run needs, as a plain dict.
 
@@ -142,6 +147,19 @@ def settings(arguments):
         # asks for the library behaviour.
         "dt": 1 if arguments.delete_intermediate else 0,
         "dailyoutput": 1 if arguments.daily_output else 0,
+        # Estimation and output choices. Set here rather than left to the
+        # module defaults, because settings() is what reaches a worker:
+        # GlobalVariables does not cross into a loky process, so an option
+        # the CLI does not carry takes effect at one thread and not above
+        # it. albedoStrategy did exactly that -- SALB came out 0.28 at
+        # --threads 1 and 0.30 at 4, for the same request.
+        "albedoStrategy": arguments.albedo_strategy,
+        "sticsv11Q0Strategy": arguments.q0_strategy,
+        "thirdyear": 1 if arguments.third_year else 0,
+        "outputSelection": arguments.output_selection,
+        "outputVariablesConfig": _catalogue(arguments.output_variables),
+        "outputSelectionsConfig": _catalogue(arguments.output_selections),
+        "profileVariablesConfig": _catalogue(arguments.profile_variables),
     }
 
     if model.version_key:
@@ -404,6 +422,33 @@ def add_arguments(parser):
     )
     parser.add_argument("--threads", type=int, default=1, help="worker processes")
     parser.add_argument("--parts", type=int, default=1, help="data partitions")
+    parser.add_argument(
+        "--albedo-strategy", default="measured",
+        choices=sorted(soil_repository.ALBEDO_STRATEGIES),
+        help='soil albedo for every model: "measured" takes Soil.albedo,'
+             ' "texture" re-estimates it from Soil.SoilTextureType',
+    )
+    parser.add_argument(
+        "--q0-strategy", default="default", choices=("default", "computed"),
+        help='STICS v11 q0: "default" takes the ModelsDictionary value,'
+             ' "computed" derives it from the soil\'s sand and clay',
+    )
+    parser.add_argument(
+        "--third-year", action="store_true",
+        help="DSSAT standard: also write the weather file of the second"
+             " year after the simulation start year",
+    )
+    parser.add_argument(
+        "--output-selection", default="legacy",
+        help="which shared output variables reach SummaryOutput"
+             " (default: legacy)",
+    )
+    parser.add_argument(
+        "--output-variables", help="the output variable catalogue, as a file")
+    parser.add_argument(
+        "--output-selections", help="the output selection catalogue, as a file")
+    parser.add_argument(
+        "--profile-variables", help="the profile variable catalogue, as a file")
     parser.add_argument("--temp", help="scratch directory (default: <out>/temp)")
     parser.add_argument(
         "--daily-output", action="store_true", help="also produce daily output"

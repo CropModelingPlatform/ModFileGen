@@ -156,7 +156,10 @@ def process_chunk(*args):
     Returns:
         DataFrame with simulation results
     """
-    chunk, mi, md, directoryPath, apsim_path, dt, template_apsimx = args
+    chunk, mi, md, directoryPath, apsim_path, dt, template_apsimx, *options = args
+    # Resolved in main(): GlobalVariables does not cross into a loky
+    # worker, so a worker that looked it up would always get the default.
+    albedo_strategy = options[0] if options else "measured"
     dataframes = []
     
     # Cache for weather and soil data to avoid regeneration
@@ -169,7 +172,8 @@ def process_chunk(*args):
     ModelDictionary_Connection = sqlite3.connect(md)
     MasterInput_Connection = sqlite3.connect(mi)
     
-    soil_repository = SoilDataRepository(MasterInput_Connection)
+    soil_repository = SoilDataRepository(
+        MasterInput_Connection, albedo_strategy=albedo_strategy)
     soil_ids = {row["idsoil"] for row in chunk}
     soil_repository.prefetch(soil_ids)
     parameter_resolver = ParameterResolver(ModelDictionary_Connection, MasterInput_Connection)
@@ -836,7 +840,8 @@ def main():
     
     # Create args list for parallel processing
     import uuid
-    args_list = [(chunk, mi, md, directoryPath, apsim_path, dt, template_apsimx) for chunk in chunks]
+    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
+    args_list = [(chunk, mi, md, directoryPath, apsim_path, dt, template_apsimx, albedo_strategy) for chunk in chunks]
     del chunks  # Free chunks list after creating args_list
     
     # Create unique result file name
