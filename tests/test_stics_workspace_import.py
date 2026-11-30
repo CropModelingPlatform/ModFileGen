@@ -703,10 +703,13 @@ def test_every_technical_file_of_the_example_reads():
     counts = Counter()
     problems = 0
     spellings = Counter()
+    sown = []
+    never_sown = []
     for path in sorted(EXAMPLE.glob("*_tec.xml")):
         technical = read_technical(path)
         problems += len(technical.problems)
-        assert technical.sowing_day is not None, path.name
+        (sown if technical.sowing_day is not None else never_sown).append(
+            path.name.replace("_tec.xml", ""))
         for name, family in technical.families.items():
             if family.interventions:
                 counts[name] += len(family.interventions)
@@ -723,6 +726,17 @@ def test_every_technical_file_of_the_example_reads():
     # irrigation of the other five in silence.
     assert dict(spellings) == {
         "julapI_or_sum_upvt": 20, "julapl_or_sum_upvt": 5}
+    # iplt0 declares min 1 max 731 and 11 files carry 999, outside its own
+    # range: never sown. Nine of the eleven are Miscanthus years -- a
+    # perennial, already established -- which is why a season with no
+    # sowing still keeps its operations.
+    assert len(sown) == 37
+    assert never_sown == [
+        "Miscanthus_2007", "Miscanthus_2008", "Miscanthus_2009",
+        "Miscanthus_2010", "Miscanthus_2011", "Miscanthus_2012",
+        "Miscanthus_2013", "Miscanthus_2014", "Miscanthus_2015",
+        "solnu2", "timothy",
+    ]
 
 
 @needs_example

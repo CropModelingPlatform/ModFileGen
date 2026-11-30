@@ -195,3 +195,177 @@ def test_a_directory_that_is_not_a_workspace_is_refused(tmp_path, capsys):
         "--master-input", str(tmp_path / "none.db"),
     ]) == 2
     assert "no usms.xml" in capsys.readouterr().out
+
+
+# --- a succession, named because no file records it -------------------------
+
+
+@needs_example
+def test_a_succession_becomes_one_management_of_several_seasons(masterinput_copy):
+    """The chaining is in no file of a workspace, so it is named here.
+
+    demo_Wheat1 / demo_BareSoil2 / demo_maize3 is JavaSTICS' own
+    successive demo: one soil, one station, 1992 to 1994.
+    """
+    assert run(masterinput_copy,
+               "--successive", "demo_Wheat1,demo_BareSoil2,demo_maize3") == 0
+
+    simulation = rows(
+        masterinput_copy,
+        "SELECT * FROM SimUnitList WHERE idMangt = 'demo_Wheat1'")
+    seasons = rows(
+        masterinput_copy,
+        "SELECT * FROM CropManagement WHERE idMangt = 'demo_Wheat1'"
+        " ORDER BY SeasonOrder")
+
+    # One simulation spanning the chain, not three.
+    assert len(simulation) == 1
+    assert (simulation[0]["StartYear"], simulation[0]["StartDay"]) == (1992, 275)
+    assert (simulation[0]["EndYear"], simulation[0]["EndDay"]) == (1994, 320)
+    assert [one["SeasonOrder"] for one in seasons] == [1, 2, 3]
+    # Counted from the first season's climate year, which is what the
+    # successive converter reads.
+    assert [one["SeasonYearOffset"] for one in seasons] == [0, 1, 2]
+    assert [one["Idcultivar"] for one in seasons] == [
+        "demo_Wheat1_CU1", "demo_BareSoil2_CU1", "demo_maize3_CU1"]
+
+
+@needs_example
+def test_a_season_never_sown_carries_no_sowing_date(masterinput_copy):
+    """iplt0 declares min 1 max 731 and 11 technical files of the example
+    carry 999 -- bare soil, the same way CsurNsol writes a ratio nobody
+    entered. Taken at face value it would sow a crop on day 999."""
+    assert run(masterinput_copy,
+               "--successive", "demo_Wheat1,demo_BareSoil2,demo_maize3") == 0
+
+    seasons = rows(
+        masterinput_copy,
+        "SELECT * FROM CropManagement WHERE idMangt = 'demo_Wheat1'"
+        " ORDER BY SeasonOrder")
+    bare = seasons[1]
+
+    assert bare["sowingdate"] is None
+    # DHarvest carries the window's own end day rather than a duration,
+    # there being no sowing to count one from.
+    assert bare["DHarvest"] == 424
+    # Its operations are kept all the same, counted from the window's
+    # own first day: iplt0 999 does not only mean bare soil, and ten of
+    # the eleven files that carry it are Miscanthus years -- a perennial,
+    # already established and irrigated. Dropping them for want of a
+    # sowing would have lost 207 irrigations in silence.
+    assert bare["SoilTillPolicyCode"] == "demo_BareSoil2_MT1"
+    tillage = rows(
+        masterinput_copy,
+        "SELECT DSTill FROM SoilTillageOperations"
+        " WHERE SoilTillPolicyCode = 'demo_BareSoil2_MT1'")
+    assert tillage, "the tillage of a bare-soil season is still stored"
+
+
+@needs_example
+def test_the_overlapping_weather_of_a_succession_is_written_once(masterinput_copy):
+    """A succession's seasons overlap by construction: demo_Wheat1 runs
+    1992 into 1993 and demo_BareSoil2 1993 into 1994, so 1993 would be
+    written twice and refused as a duplicate identity."""
+    assert run(masterinput_copy,
+               "--successive", "demo_Wheat1,demo_BareSoil2,demo_maize3") == 0
+
+    days = rows(
+        masterinput_copy,
+        "SELECT year, COUNT(*) AS days FROM RAclimateD"
+        " WHERE idPoint = 'statio5' GROUP BY year ORDER BY year")
+
+    chain = {one["year"]: one["days"] for one in days
+             if 1992 <= one["year"] <= 1994}
+    assert sorted(chain) == [1992, 1993, 1994]
+    # 1993 is read by two of the three seasons and written once.
+    assert all(count in (365, 366) for count in chain.values()), chain
+
+
+@needs_example
+def test_a_chain_on_two_soils_is_refused_by_name(masterinput_copy, capsys):
+    """A succession runs on one field. Checked rather than trusted,
+    because Miscanthus_2006 to Miscanthus_2015 share a soil and a station
+    over consecutive years and are ten independent simulations, so a
+    chain that merely looks plausible proves nothing."""
+    assert run(masterinput_copy, "--successive", "maize,potato") == 2
+
+    message = capsys.readouterr().out
+    assert "cannot be one succession" in message
+    assert "stands on 2 soils" in message
+
+
+@needs_example
+def test_a_chain_whose_years_go_backwards_is_refused(masterinput_copy, capsys):
+    assert run(masterinput_copy,
+               "--successive", "demo_maize3,demo_BareSoil2") == 2
+
+    message = capsys.readouterr().out
+    assert "go backwards" in message
+    assert "name the seasons in the order they are grown" in message
+
+
+@needs_example
+def test_a_usm_cannot_be_in_two_successions(masterinput_copy, capsys):
+    assert run(masterinput_copy,
+               "--successive", "demo_Wheat1,demo_BareSoil2",
+               "--successive", "demo_BareSoil2,demo_maize3") == 2
+    assert "is in more than one succession" in capsys.readouterr().out
+
+
+@needs_example
+def test_a_succession_of_one_is_refused(masterinput_copy, capsys):
+    assert run(masterinput_copy, "--successive", "maize") == 2
+    assert "needs at least two" in capsys.readouterr().out
+
+
+@needs_example
+def test_a_chained_usm_is_not_also_imported_on_its_own(masterinput_copy):
+    """A season belongs to one management."""
+    assert run(masterinput_copy,
+               "--successive", "demo_Wheat1,demo_BareSoil2,demo_maize3") == 0
+
+    managements = {
+        one["idMangt"] for one in rows(
+            masterinput_copy, "SELECT idMangt FROM CropManagement")
+    }
+
+    assert "demo_Wheat1" in managements
+    assert "demo_BareSoil2" not in managements
+    assert "demo_maize3" not in managements
+
+
+@needs_example
+def test_the_sowing_density_arrives(masterinput_copy):
+    """densitesem, written straight across: the export formats sdens into
+    it with no conversion, and an intercrop's two crops have one each."""
+    assert run(masterinput_copy, "--usm", "maize",
+               "--usm", "intercrop_pea_barley") == 0
+
+    assert rows(
+        masterinput_copy,
+        "SELECT sdens FROM CropManagement WHERE idMangt = 'maize'"
+    )[0]["sdens"] == 9.5
+    densities = [
+        one["sdens"] for one in rows(
+            masterinput_copy,
+            "SELECT sdens FROM CropManagement"
+            " WHERE idMangt = 'intercrop_pea_barley' ORDER BY PlantOrder")
+    ]
+    assert densities == [110.0, 200.0]
+
+
+@needs_example
+def test_the_cultivar_is_named_from_both_files(masterinput_copy):
+    """Neither file names the crop on its own: the technical file gives an
+    index -- variete 4 -- and the plant file the varieties it counts in."""
+    assert run(masterinput_copy, "--usm", "SugarCane", "--usm", "potato") == 0
+
+    named = {
+        one["IdCultivar"]: one["CodCultivar"] for one in rows(
+            masterinput_copy,
+            "SELECT IdCultivar, CodCultivar FROM ListCultivars"
+            " WHERE IdCultivar LIKE '%\\_CU%' ESCAPE '\\'")
+    }
+
+    assert named["SugarCane_CU1"] == "R570"
+    assert named["potato_CU1"] == "bintje"

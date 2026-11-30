@@ -42,7 +42,7 @@ from modfilegen.Importer.SticsImporter.station import SticsStation
 from modfilegen.Importer.SticsImporter.technical import SticsTechnical
 from modfilegen.Importer.SticsImporter.workspace import Usm
 
-__all__ = ["UsmSources", "map_usm"]
+__all__ = ["UsmSources", "map_simulation", "map_usm", "check_chain"]
 
 #: The operation families, by the MasterInput tables they fill: the
 #: policy table, the operation table, the policy's own key, the
@@ -104,6 +104,9 @@ class UsmSources:
     #: One per grown plant, in dominance order.
     technical: Tuple[SticsTechnical, ...] = ()
     observations: Tuple[Optional[Observations], ...] = ()
+    #: The variety each plant grows, resolved from its technical file's
+    #: ``variete`` index against its plant file. One per grown plant.
+    cultivars: Tuple[Optional[str], ...] = ()
 
 
 def _calendar(year: int, day_of_year: int) -> date:
@@ -113,11 +116,77 @@ def _calendar(year: int, day_of_year: int) -> date:
     return date(year, 1, 1) + timedelta(days=day_of_year - 1)
 
 
+def check_chain(seasons: Sequence[UsmSources]) -> None:
+    """Refuse a succession the USMs cannot form, naming what does not hold.
+
+    A STICS succession runs its seasons one after another on **one**
+    field, so the chain has to stand on one soil and one station, and its
+    climate years have to advance. None of that is in ``usms.xml`` -- the
+    chaining is not recorded anywhere in a workspace -- so the caller
+    asserts it and this checks the assertion against the files.
+
+    Checked rather than trusted, because the mistake is easy and silent:
+    ``Miscanthus_2006`` to ``Miscanthus_2015`` share a soil and a station
+    over consecutive years and are ten independent simulations of a
+    perennial, so a chain that merely *looks* plausible proves nothing.
+    """
+    if len(seasons) < 2:
+        return
+    names = [one.usm.name for one in seasons]
+    soils = {one.soil.name for one in seasons}
+    if len(soils) > 1:
+        raise ValueError(
+            f"{' -> '.join(names)} cannot be one succession: it stands on"
+            f" {len(soils)} soils, {sorted(soils)}, and a succession runs on"
+            " one field"
+        )
+    stations = {
+        one.climates[0].station for one in seasons if one.climates
+    }
+    if len(stations) > 1:
+        raise ValueError(
+            f"{' -> '.join(names)} cannot be one succession: its weather"
+            f" comes from {sorted(stations)}, and a succession runs in one"
+            " place"
+        )
+    years = [one.usm.years[0] for one in seasons]
+    if years != sorted(years):
+        raise ValueError(
+            f"{' -> '.join(names)} cannot be one succession in that order:"
+            f" its climate years are {years}, which go backwards -- name the"
+            " seasons in the order they are grown"
+        )
+
+
 def map_usm(sources: UsmSources, workspace_name: str) -> ChangeSet:
-    """Map one USM into the rows MasterInput needs for it."""
-    usm = sources.usm
-    builder = ChangeSetBuilder(experiment=usm.name)
-    management_id = identity.management(usm.name)
+    """One USM, which is a succession of one season."""
+    return map_simulation((sources,), workspace_name)
+
+
+def map_simulation(
+    seasons: Sequence[UsmSources], workspace_name: str,
+    management_name: Optional[str] = None,
+) -> ChangeSet:
+    """Map one simulation, of one season or of several in succession.
+
+    A single USM is a succession of one, so nothing downstream needs two
+    code paths -- the same shape the DSSAT import settled on for an
+    ordinary X file against a ``.SQX``.
+
+    The seasons share one management, numbered by ``SeasonOrder`` in the
+    order given, and one ``SimUnitList`` row spanning from the first's
+    start to the last's end. ``SeasonYearOffset`` counts from the first
+    season's climate year, which is what the successive converter reads.
+    """
+    if not seasons:
+        raise ValueError("a simulation needs at least one USM")
+    check_chain(seasons)
+    first = seasons[0]
+    usm = first.usm
+    sources = first
+    builder = ChangeSetBuilder(
+        experiment=management_name or usm.name)
+    management_id = identity.management(management_name or usm.name)
     start_year = usm.years[0]
 
     # --- the station and its weather, both shared -------------------------
@@ -131,7 +200,15 @@ def map_usm(sources: UsmSources, workspace_name: str) -> ChangeSet:
         coordinates.update(sources.station.measured)
     builder.add_row("Coordinates", coordinates, key=("idPoint",))
 
-    for series in sources.climates:
+    # One series per station-year, however many seasons read it. A
+    # succession's seasons overlap by construction -- demo_Wheat1 runs
+    # 1992 into 1993 and demo_BareSoil2 1993 into 1994 -- so 1993 would
+    # otherwise be written twice and refused as a duplicate identity.
+    weather = {
+        (one.station, one.year): one
+        for season in seasons for one in season.climates
+    }
+    for series in weather.values():
         for day in series.days:
             calendar = day.calendar_date
             builder.add_row("RAclimateD", {
@@ -189,75 +266,111 @@ def map_usm(sources: UsmSources, workspace_name: str) -> ChangeSet:
                 "NH4initf": layer.ammonium,
             }, key=("idIni", "NumLayer"))
 
-    # --- one crop-season per grown plant ----------------------------------
-    for order, plant in enumerate(usm.grown_plants, start=1):
-        technical = sources.technical[order - 1] if order <= len(sources.technical) else None
-        sowing = technical.sowing_day if technical is not None else None
-        if sowing is None:
-            raise ValueError(
-                f"{usm.name}: plant {order} has no iplt0, and MasterInput"
-                " stores every operation as an offset from sowing, so there"
-                " is nothing to count from"
-            )
-        cultivar_id = identity.cultivar(usm.name, plant.dominance)
-        builder.add_row("ListCultivars", {
-            "IdCultivar": cultivar_id,
-            "CodePSpecies": cultivar_id,
-            "SpeciesName": Path(plant.plant_file or "").stem or usm.name,
-            "idcultivarStics": Path(plant.plant_file or "").stem or None,
-        }, key=("IdCultivar",))
-        builder.add_row("ListCultOption", {
-            "CodePSpecies": cultivar_id,
-            "FicPlt": plant.plant_file,
-        }, key=("CodePSpecies",))
+    # --- one crop-season per USM, and one PlantOrder per grown plant ------
+    for season_order, season in enumerate(seasons, start=1):
+      sources = season
+      usm = season.usm
+      year_offset = usm.years[0] - start_year
+      for order, plant in enumerate(usm.grown_plants, start=1):
+          technical = sources.technical[order - 1] if order <= len(sources.technical) else None
+          sowing = technical.sowing_day if technical is not None else None
+          # A season with no sowing is bare soil: STICS writes iplt0 999,
+          # outside the range the parameter declares for itself, and 11
+          # technical files of the example workspace do. DHarvest then
+          # carries the window's own end day rather than a duration, the
+          # convention the DSSAT import settled on for a fallow.
+          
+          cultivar_id = identity.cultivar(usm.name, plant.dominance)
+          species = Path(plant.plant_file or "").stem or usm.name
+          # The variety grown, named rather than numbered: the technical
+          # file picks it by position out of the plant file, so neither file
+          # says on its own what the crop is. The export does the reverse,
+          # writing the name for a text file and the index for an XML one.
+          variety = (sources.cultivars[order - 1]
+                     if order <= len(sources.cultivars) else None)
+          builder.add_row("ListCultivars", {
+              "IdCultivar": cultivar_id,
+              "CodePSpecies": cultivar_id,
+              "SpeciesName": species,
+              "CodCultivar": variety,
+              "idcultivarStics": variety,
+          }, key=("IdCultivar",))
+          builder.add_row("ListCultOption", {
+              "CodePSpecies": cultivar_id,
+              "FicPlt": plant.plant_file,
+          }, key=("CodePSpecies",))
 
-        policies = {column: NO_POLICY for column in POLICY_COLUMNS.values()}
-        for family, column in POLICY_COLUMNS.items():
-            operations = technical.operations(family) if technical else ()
-            dated = [one for one in operations if one.day is not None]
-            if not dated:
-                continue
-            (policy_table, operation_table, policy_key, operation_key,
-             count_column, number_column, date_column,
-             pointer) = OPERATION_TABLES[family]
-            code = identity.policy(usm.name, pointer, plant.dominance)
-            policies[column] = code
-            builder.add_row(policy_table, {
-                policy_key: code, count_column: len(dated),
-            }, key=(policy_key,))
-            for number, one in enumerate(dated, start=1):
-                row: Dict[str, object] = {
-                    operation_key: identity.operation(
-                        usm.name, pointer, plant.dominance, number),
-                    policy_key: code,
-                    number_column: number,
-                    # The offset MasterInput stores, from this plant's own
-                    # sowing: negative is normal, a tillage before the crop.
-                    date_column: one.day - sowing,
-                }
-                for source_column, target in AMOUNTS.get(family, ()):
-                    row[target] = one.number(source_column)
-                builder.add_row(operation_table, row, key=(operation_key,))
+          # What an operation's offset counts from. The sowing where
+          # there is one; the window's own first day where there is not.
+          #
+          # ``iplt0`` 999 does not only mean bare soil: of the 11
+          # technical files of JavaSTICS' ``example`` that carry it, ten
+          # are the Miscanthus years -- a perennial, already established
+          # and irrigated all the same. Dropping their operations for
+          # want of a sowing would have lost 207 irrigations in silence,
+          # which is the one outcome worse than storing them against a
+          # second-best reference.
+          reference = sowing if sowing is not None else usm.start_day
+          policies = {column: NO_POLICY for column in POLICY_COLUMNS.values()}
+          for family, column in POLICY_COLUMNS.items():
+              operations = technical.operations(family) if technical else ()
+              dated = [one for one in operations if one.day is not None]
+              if not dated:
+                  continue
+              (policy_table, operation_table, policy_key, operation_key,
+               count_column, number_column, date_column,
+               pointer) = OPERATION_TABLES[family]
+              code = identity.policy(usm.name, pointer, plant.dominance)
+              policies[column] = code
+              builder.add_row(policy_table, {
+                  policy_key: code, count_column: len(dated),
+              }, key=(policy_key,))
+              for number, one in enumerate(dated, start=1):
+                  row: Dict[str, object] = {
+                      operation_key: identity.operation(
+                          usm.name, pointer, plant.dominance, number),
+                      policy_key: code,
+                      number_column: number,
+                      # The offset MasterInput stores, from this plant's own
+                      # sowing: negative is normal, a tillage before the crop.
+                      # The offset MasterInput stores, from this
+                      # plant's own sowing: negative is normal, a
+                      # tillage before the crop goes in.
+                      date_column: one.day - reference,
+                  }
+                  for source_column, target in AMOUNTS.get(family, ()):
+                      row[target] = one.number(source_column)
+                  builder.add_row(operation_table, row, key=(operation_key,))
 
-        builder.add_row("CropManagement", {
-            "idMangt": management_id,
-            "SeasonOrder": 1,
-            "PlantOrder": order,
-            "SeasonYearOffset": 0,
-            "Idcultivar": cultivar_id,
-            "sowingdate": sowing,
-            "DHarvest": max(1, usm.end_day - sowing),
-            **policies,
-        }, key=("idMangt", "SeasonOrder", "PlantOrder"))
+          builder.add_row("CropManagement", {
+              "idMangt": management_id,
+              "SeasonOrder": season_order,
+              "PlantOrder": order,
+              "SeasonYearOffset": year_offset,
+              "Idcultivar": cultivar_id,
+              "sowingdate": sowing,
+              # A duration after sowing for a sown season, and the
+              # window's own end day for bare soil, which has no sowing
+              # to count from.
+              "DHarvest": (max(1, usm.end_day - sowing) if sowing is not None
+                           else usm.end_day),
+              # densitesem, written straight across: the export formats
+              # sdens into it with no conversion.
+              "sdens": technical.params_number("densitesem"),
+              **policies,
+          }, key=("idMangt", "SeasonOrder", "PlantOrder"))
 
-    # --- the simulation ---------------------------------------------------
-    end_year = usm.years[-1]
-    end_day = usm.end_day - 365 if usm.crosses_the_year and end_year != start_year \
-        else usm.end_day
+
+    # --- the simulation, spanning every season ----------------------------
+    last = seasons[-1].usm
+    end_year = last.years[-1]
+    end_day = last.end_day - 365 if last.crosses_the_year and end_year != last.years[0] \
+        else last.end_day
+    simulation_name = management_name or seasons[0].usm.name
     builder.add_row("SimUnitList", {
-        "idsim": identity.simulation(usm.name, start_year),
+        "idsim": identity.simulation(simulation_name, start_year),
         "StartYear": start_year,
-        "StartDay": usm.start_day,
+        "StartDay": seasons[0].usm.start_day,
         "EndYear": end_year,
         "EndDay": end_day,
         "idPoint": point_id,
@@ -269,38 +382,39 @@ def map_usm(sources: UsmSources, workspace_name: str) -> ChangeSet:
     }, key=("idsim",))
 
     # --- what was observed, split by what it measures ---------------------
-    simulation_id = identity.simulation(usm.name, start_year)
-    for order, observations in enumerate(sources.observations, start=1):
-        if observations is None:
-            continue
-        for entry in observations.phenology:
-            builder.add_row("PhenologyObs", {
-                "idsim": simulation_id,
-                "PlantOrder": order,
-                "SeasonOrder": 1,
-                "Stage": entry.stage,
-                "obs_year": entry.year,
-                "DOY": entry.day_of_year,
-                "obs_date": entry.observed_on.isoformat()
-                if entry.observed_on else None,
-                "source_file": observations.source_file,
-            }, key=("idsim", "PlantOrder", "SeasonOrder", "Stage"))
-        for entry in observations.series:
-            if entry.observed_on is None:
+    simulation_id = identity.simulation(simulation_name, start_year)
+    for season_order, season in enumerate(seasons, start=1):
+        for order, observations in enumerate(season.observations, start=1):
+            if observations is None:
                 continue
-            builder.add_row("ObservationSeries", {
-                "idsim": simulation_id,
-                "PlantOrder": order,
-                "SeasonOrder": 1,
-                "Variable": entry.variable,
-                "LayerIndex": entry.layer,
-                "obs_year": entry.year,
-                "DOY": entry.day_of_year,
-                "obs_date": entry.observed_on.isoformat(),
-                "Value": entry.value,
-                "source_file": observations.source_file,
-            }, key=("idsim", "PlantOrder", "SeasonOrder", "Variable",
-                    "LayerIndex", "obs_date"))
+            for entry in observations.phenology:
+                builder.add_row("PhenologyObs", {
+                    "idsim": simulation_id,
+                    "PlantOrder": order,
+                    "SeasonOrder": season_order,
+                    "Stage": entry.stage,
+                    "obs_year": entry.year,
+                    "DOY": entry.day_of_year,
+                    "obs_date": entry.observed_on.isoformat()
+                    if entry.observed_on else None,
+                    "source_file": observations.source_file,
+                }, key=("idsim", "PlantOrder", "SeasonOrder", "Stage"))
+            for entry in observations.series:
+                if entry.observed_on is None:
+                    continue
+                builder.add_row("ObservationSeries", {
+                    "idsim": simulation_id,
+                    "PlantOrder": order,
+                    "SeasonOrder": season_order,
+                    "Variable": entry.variable,
+                    "LayerIndex": entry.layer,
+                    "obs_year": entry.year,
+                    "DOY": entry.day_of_year,
+                    "obs_date": entry.observed_on.isoformat(),
+                    "Value": entry.value,
+                    "source_file": observations.source_file,
+                }, key=("idsim", "PlantOrder", "SeasonOrder", "Variable",
+                        "LayerIndex", "obs_date"))
 
     return builder.build()
 

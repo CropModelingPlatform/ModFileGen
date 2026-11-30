@@ -2228,11 +2228,57 @@ should be moved to an issue while retaining a short link here.
   carries five horizons where a soil rarely has five layers, so 30
   horizons of the workspace are padding.
 
-- [ ] A rotation cannot yet be declared from the command line. Importing
-  a successive workspace means importing its USMs and then writing the
-  `SeasonOrder` rows by hand. An `--successive A,B,C` that checks the
-  chain holds -- one soil, one station, contiguous years -- and writes
-  the management would finish the story.
+- [x] **`--successive A,B,C` declares a rotation.** The named USMs become
+  one management of several `SeasonOrder` rows and one `SimUnitList`
+  spanning them, with `SeasonYearOffset` counted from the first season's
+  climate year -- which is what the successive converter reads.
+  `map_usm` became `map_simulation` over a sequence, a single USM being a
+  succession of one, so nothing downstream has two code paths; the same
+  shape the DSSAT import settled on for an ordinary X file against a
+  `.SQX`. A chained USM is not also imported on its own, a season
+  belonging to one management.
+
+  The chain is checked from `usms.xml` alone and **before** anything is
+  imported -- one soil, one station, years that advance -- because a
+  chain that cannot hold is a mistake in the request and not a defect in
+  the data, so it stops the run rather than being reported alongside 46
+  successful USMs. Checked rather than trusted: `Miscanthus_2006` to
+  `Miscanthus_2015` share a soil and a station over ten consecutive years
+  and are ten independent simulations, so a chain that merely looks
+  plausible proves nothing.
+
+  Two things the demo chain taught. A succession's seasons overlap by
+  construction -- `demo_Wheat1` runs 1992 into 1993 and `demo_BareSoil2`
+  1993 into 1994 -- so a station-year is written once however many
+  seasons read it, or 1993 is refused as a duplicate identity. And
+  `iplt0` declares `min="1" max="731"` while 11 technical files carry
+  `999`: never sown, the same way `CsurNsol` writes a ratio nobody
+  entered, so `sowingdate` is null and `DHarvest` carries the window's
+  own end day.
+
+  **But `iplt0` 999 does not only mean bare soil**, and reading it that
+  way cost 207 irrigations before a test caught it: nine of the eleven
+  files are Miscanthus years -- a perennial, already established and
+  irrigated all the same. A season with no sowing therefore keeps its
+  operations, counted from the window's own first day. That leaves the
+  export unable to rebuild their calendar dates, since it adds the offset
+  to a `sowingdate` that is null; the DSSAT import met the same question
+  for a fallow and answered it from the simulation year, and the STICS
+  side has yet to.
+
+- [x] **`sdens` carries `densitesem`**, written straight across -- the
+  export formats `sdens` into it with no conversion -- and an intercrop's
+  two crops have one each, 110 and 200 for `intercrop_pea_barley`.
+
+- [x] **A cultivar is named from both files.** `variete` in a technical
+  file is an **index** -- 1 to 4 across the example, declared
+  `min="1" max="200"` -- into the `<variete nom=..>` blocks of the plant
+  file, so neither file names the crop on its own. `SugarCane` grows
+  `R570` and `potato` `bintje`. A plant file the workspace does not hold
+  leaves the cultivar unnamed with a note rather than costing the USM:
+  all 36 of the example's plant files live in the installation's
+  `plant/` directory, which `--plants` names and which is searched by
+  default.
 
 - [ ] The technical file's `cutting` and `thinning` families are read and
   not mapped: MasterInput has no table for a mowing or a thinning. 10

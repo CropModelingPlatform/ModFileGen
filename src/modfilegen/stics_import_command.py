@@ -26,8 +26,10 @@ from modfilegen.Importer import repository
 from modfilegen.Importer.SticsImporter import identity
 from modfilegen.Importer.SticsImporter.climate import read_climate
 from modfilegen.Importer.SticsImporter.initial import read_initial_conditions
-from modfilegen.Importer.SticsImporter.mapping import UsmSources, map_usm
+from modfilegen.Importer.SticsImporter.mapping import (
+    UsmSources, map_simulation)
 from modfilegen.Importer.SticsImporter.observations import read_observations
+from modfilegen.Importer.SticsImporter.plant import grown_cultivar
 from modfilegen.Importer.SticsImporter.soil import find_soil
 from modfilegen.Importer.SticsImporter.station import read_station
 from modfilegen.Importer.SticsImporter.technical import read_technical
@@ -44,6 +46,17 @@ def add_arguments(parser):
         "--master-input", required=True, type=Path,
         help="the MasterInput database to write into")
     parser.add_argument(
+        "--plants", type=Path, default=None,
+        help="the directory holding the *_plt.xml files (default: the"
+             " workspace, then its sibling plant/ -- which is where a"
+             " JavaSTICS installation keeps them)")
+    parser.add_argument(
+        "--successive", action="append", default=None, metavar="A,B,C",
+        help="import these USMs as one succession, in the order given:"
+             " one management of several SeasonOrder rows and one"
+             " simulation spanning them. Repeatable. The chaining is in no"
+             " file of a workspace, so it has to be named here")
+    parser.add_argument(
         "--usm", action="append", default=None,
         help="import only this USM; repeatable (default: every USM)")
     parser.add_argument(
@@ -56,8 +69,83 @@ def add_arguments(parser):
     return parser
 
 
-def read_usm_sources(workspace: Workspace, usm: Usm) -> UsmSources:
+def _why_not_a_chain(members) -> Optional[str]:
+    """Why these USMs cannot be one succession, or ``None`` if they can.
+
+    A STICS succession runs its seasons one after another on one field,
+    so it stands on one soil, draws its weather from one station and
+    advances through the years. All three are in ``usms.xml``, so the
+    request can be refused before a single file is opened.
+
+    Checked rather than trusted, because the mistake is silent:
+    ``Miscanthus_2006`` to ``Miscanthus_2015`` share a soil and a station
+    over ten consecutive years and are ten independent simulations of a
+    perennial, so a chain that merely looks plausible proves nothing --
+    which is exactly why the chaining has to be named and cannot be
+    inferred.
+    """
+    names = " -> ".join(one.name for one in members)
+    soils = sorted({one.soil_name for one in members})
+    if len(soils) > 1:
+        return (f"{names} cannot be one succession: it stands on"
+                f" {len(soils)} soils, {soils}, and a succession runs on"
+                " one field")
+    stations = sorted({one.station_file or "" for one in members})
+    if len(stations) > 1:
+        return (f"{names} cannot be one succession: its weather comes from"
+                f" {stations}, and a succession runs in one place")
+    years = [one.years[0] for one in members]
+    if years != sorted(years):
+        return (f"{names} cannot be one succession in that order: its"
+                f" climate years are {years}, which go backwards -- name"
+                " the seasons in the order they are grown")
+    return None
+
+
+def plant_directories(workspace: Workspace, given: Optional[Path] = None):
+    """Where to look for a ``*_plt.xml``, in order.
+
+    A workspace names its plant files and does not hold them: all 36 of
+    JavaSTICS' ``example`` live in the installation's ``plant/``
+    directory, none in the workspace itself.
+    """
+    if given is not None:
+        return (Path(given),)
+    return (workspace.directory, workspace.directory.parent / "plant")
+
+
+def _named_cultivar(directories, filename, index, usm_name, problems):
+    """The variety a plant it grows is called, or ``None`` with a note.
+
+    A missing plant file does not cost the USM: the name is what makes a
+    row readable, not what makes the simulation run, and losing 48 USMs
+    over a cosmetic field would be the wrong trade.
+    """
+    if not filename:
+        return None
+    for directory in directories:
+        candidate = directory / filename
+        if candidate.is_file():
+            try:
+                return grown_cultivar(candidate, index)
+            except (OSError, ValueError, ET.ParseError) as error:
+                problems.append(f"{usm_name}: {error}")
+                return None
+    problems.append(
+        f"{usm_name}: no {filename} in"
+        f" {', '.join(str(one) for one in directories)}, so its cultivar"
+        " stays unnamed"
+    )
+    return None
+
+
+def read_usm_sources(
+    workspace: Workspace, usm: Usm, plants: Optional[Path] = None,
+    problems: Optional[List[str]] = None,
+) -> UsmSources:
     """Open every file one USM names, and refuse by name what is missing."""
+    notes = problems if problems is not None else []
+    directories = plant_directories(workspace, plants)
     soil = find_soil(usm.soil_name, workspace.path("sols.xml"))
 
     climates = []
@@ -78,13 +166,19 @@ def read_usm_sources(workspace: Workspace, usm: Usm) -> UsmSources:
 
     technical: List = []
     observations: List[Optional[object]] = []
+    cultivars: List[Optional[str]] = []
     for plant in usm.grown_plants:
         if not plant.technical_file:
             raise ValueError(
                 f"{usm.name}: plant {plant.dominance} names no technical file,"
                 " so nothing says when it was sown"
             )
-        technical.append(read_technical(workspace.path(plant.technical_file)))
+        one = read_technical(workspace.path(plant.technical_file))
+        technical.append(one)
+        # Neither file names the crop on its own: the technical file
+        # gives an index and the plant file the varieties it counts in.
+        cultivars.append(_named_cultivar(
+            directories, plant.plant_file, one.variety_index, usm.name, notes))
         if plant.observation_file:
             path = workspace.path(plant.observation_file)
             observations.append(read_observations(path) if path.is_file() else None)
@@ -94,7 +188,7 @@ def read_usm_sources(workspace: Workspace, usm: Usm) -> UsmSources:
     return UsmSources(
         usm=usm, soil=soil, climates=tuple(climates), initial=initial,
         station=station, technical=tuple(technical),
-        observations=tuple(observations),
+        observations=tuple(observations), cultivars=tuple(cultivars),
     )
 
 
@@ -112,38 +206,84 @@ def perform(arguments, stream) -> int:
     for problem in workspace.problems:
         print(f"  usms.xml: {problem}", file=stream)
 
+    known = {usm.name: usm for usm in workspace.usms}
+    chains: List[Tuple[str, List[Usm]]] = []
+    chained: set = set()
+    for group in arguments.successive or ():
+        names = [name.strip() for name in group.split(",") if name.strip()]
+        absent = [name for name in names if name not in known]
+        if absent:
+            print(f"no such USM in this workspace: {', '.join(absent)}",
+                  file=stream)
+            return 2
+        if len(names) < 2:
+            print(f"--successive {group!r} names one USM; a succession needs"
+                  " at least two", file=stream)
+            return 2
+        repeated = sorted(name for name in names if name in chained)
+        if repeated:
+            print(f"{', '.join(repeated)} is in more than one succession,"
+                  " and a season belongs to one management", file=stream)
+            return 2
+        members = [known[name] for name in names]
+        # Checked here, from usms.xml alone, and before anything is
+        # imported: a chain that cannot hold is a mistake in the request
+        # and not a defect in the data, so it stops the run rather than
+        # being reported alongside 46 successful USMs.
+        broken = _why_not_a_chain(members)
+        if broken:
+            print(broken, file=stream)
+            return 2
+        chained.update(names)
+        # The management takes the first season's name, which is how the
+        # chain is recognised again in MasterInput.
+        chains.append((names[0], [known[name] for name in names]))
+
     wanted = set(arguments.usm or ())
-    usms = [usm for usm in workspace.usms if not wanted or usm.name in wanted]
-    missing = wanted - {usm.name for usm in workspace.usms}
+    missing = wanted - set(known)
     if missing:
         print(f"no such USM in this workspace: {', '.join(sorted(missing))}",
               file=stream)
         return 2
-    if not usms:
-            print("no USM to import", file=stream)
-            return 2
+    usms = [
+        usm for usm in workspace.usms
+        if usm.name not in chained and (not wanted or usm.name in wanted)
+    ]
+    if not usms and not chains:
+        print("no USM to import", file=stream)
+        return 2
 
     name = identity.experiment(Path(arguments.workspace).resolve().name)
     connection = sqlite3.connect(str(database))
     imported = refused = 0
     totals = {}
     try:
-        for usm in usms:
+        work = [(usm.name, [usm], None) for usm in usms]
+        work += [(name, members, name) for name, members in chains]
+        for label, members, management in work:
             try:
-                sources = read_usm_sources(workspace, usm)
-                change = map_usm(sources, name)
+                notes: List[str] = []
+                seasons = [
+                    read_usm_sources(workspace, one, arguments.plants, notes)
+                    for one in members
+                ]
+                for note in notes:
+                    print(f"  {note}", file=stream)
+                change = map_simulation(seasons, name, management)
                 written = repository.write(
                     change, connection, arguments.replace,
                 ) if not arguments.dry_run else {}
             except (OSError, ValueError, KeyError, sqlite3.Error,
                     ET.ParseError, repository.Conflict) as error:
                 refused += 1
-                print(f"  {usm.name}: not imported -- {error}", file=stream)
+                print(f"  {label}: not imported -- {error}", file=stream)
                 continue
             imported += 1
             for table, count in written.items():
                 totals[table] = totals.get(table, 0) + count
-            print(f"  {usm.name}: {len(change)} row(s)"
+            seasons_note = (
+                f", {len(members)} seasons" if len(members) > 1 else "")
+            print(f"  {label}: {len(change)} row(s){seasons_note}"
                   f"{' (dry run)' if arguments.dry_run else ''}", file=stream)
     finally:
         connection.close()

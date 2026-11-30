@@ -33,9 +33,9 @@ from typing import Dict, List, Optional, Tuple
 import xml.etree.ElementTree as ET
 
 from modfilegen.Importer.SticsImporter.parameters import (
+    Block,
     parse_document,
-    read_options,
-    read_params,
+    read_block,
 )
 
 __all__ = [
@@ -131,20 +131,51 @@ class SticsTechnical:
     params: Dict[str, str]
     options: Dict[str, str]
     families: Dict[str, Family]
+    #: The whole file as a :class:`Block`, which carries the bounds each
+    #: parameter declares for itself -- the only way a STICS file says
+    #: "not set".
+    block: Optional[Block] = None
     problems: Tuple[str, ...] = ()
 
     @property
     def sowing_day(self) -> Optional[int]:
         """``iplt0``, the day the crop goes in, which dates everything else.
 
+        ``None`` where the file says it was never sown. ``iplt0``
+        declares ``min="1" max="731"`` and 11 technical files of
+        JavaSTICS' ``example`` carry ``999``, outside its own range --
+        bare soil, the same way ``CsurNsol`` writes a ratio nobody
+        entered. Taken at face value it would sow a crop on day 999.
+
         MasterInput stores an operation as an offset from sowing, so a
-        management with no sowing day has nothing to count from.
+        season with none has nothing to count from, and the mapping
+        treats it as STICS does: bare soil for the whole window.
         """
-        raw = self.params.get("iplt0")
+        value = self.block.within_bounds("iplt0")
+        return None if value is None else int(value)
+
+    @property
+    def variety_index(self) -> Optional[int]:
+        """``variete``, which picks a variety of the plant file by position.
+
+        An integer and not a name: 1 to 4 across JavaSTICS' ``example``,
+        and the parameter declares ``min="1" max="200"``. What it points
+        at lives in the plant file.
+        """
+        return self.params_integer("variete")
+
+    def params_number(self, name: str) -> Optional[float]:
+        raw = self.params.get(name)
+        if raw is None or not raw.strip():
+            return None
         try:
-            return int(float(raw)) if raw else None
+            return float(raw)
         except ValueError:
             return None
+
+    def params_integer(self, name: str) -> Optional[int]:
+        value = self.params_number(name)
+        return None if value is None else int(value)
 
     def operations(self, family: str) -> Tuple[Intervention, ...]:
         found = self.families.get(family)
@@ -184,7 +215,8 @@ def read_technical(path) -> SticsTechnical:
     """Read one ``*_tec.xml`` into its scalars and its dated families."""
     source = Path(path)
     root = parse_document(source, "fichiertec")
-    options = read_options(root)
+    block = read_block(root, name=source.stem)
+    options = block.options
     problems: List[str] = []
     families: Dict[str, Family] = {}
 
@@ -243,8 +275,9 @@ def read_technical(path) -> SticsTechnical:
 
     return SticsTechnical(
         source_file=str(source),
-        params=read_params(root),
+        params=block.params,
         options=options,
         families=families,
+        block=block,
         problems=tuple(problems),
     )
