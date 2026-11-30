@@ -43,7 +43,7 @@ def run(workspace, *extra):
 
 def test_workspace_conversion_selects_plants_and_optional_outputs(workspace):
     java, source, out = workspace
-    assert run(workspace, '--master-input', source / 'MasterInput.db',
+    assert run(workspace, '--master-input', source / 'MasterInput_usms_test.db',
                '--summary-template', source / 'QN_STICS.xlsx') == 0
     assert len(ET.parse(out / 'usms.xml').getroot().findall('usm')) == 8
     for name in ('param_gen.xml', 'param_newform.xml', 'sols.xml', 'QN_STICS.xlsx'):
