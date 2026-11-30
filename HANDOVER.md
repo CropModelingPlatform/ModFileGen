@@ -537,10 +537,10 @@ them:
    The CI matrix is now ``ubuntu-latest``, ``windows-latest`` and
    ``macos-latest`` across Python 3.10 to 3.12 -- nine jobs -- and it
    gained a step that **blocks**: the engine-free core, which is what PyPI
-   delivers. The full suite stays non-blocking for one reason only, and
-   it is fixable: lot A is not committed, so a fresh clone fails some
-   APSIM and legacy STICS tests. Committing those, or marking them, is
-   what would let that step block too.
+   delivers. The full pytest suite is now blocking too: any failing test
+   fails the job. Local adapted tests still need to be committed or corrected
+   explicitly where appropriate; their absence must no longer be hidden by
+   `continue-on-error`.
 
    The six files the blocking step runs were checked against the
    **committed** ``tests/conftest.py`` rather than the adapted one: 141

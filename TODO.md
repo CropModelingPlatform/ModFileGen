@@ -1803,6 +1803,13 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Make the full pytest suite blocking in the main CI workflow by
+  removing `continue-on-error`, so test failures fail the GitHub job.
+
+- [x] Install the declared `dev` dependencies in the main CI workflow,
+  including openpyxl for XML/workbook tests; validate the corrected local
+  STICS v9 test against the current module API before committing it.
+
 - [x] Make fixture REAL insertion independent of SQLite decimal parsing:
   bind Python floats, reproduce the RAclimateD selftest mismatch on SQLite
   3.46, and verify the unchanged shipped digests on old and new SQLite.
