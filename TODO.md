@@ -2169,3 +2169,75 @@ and linked to an issue or pull request when one exists.
 Move completed items to **Completed** rather than deleting them. Review this
 file before starting a feature and after finishing one. Tasks that become large
 should be moved to an issue while retaining a short link here.
+
+## STICS XML import
+
+- [x] **`agriscale stics-xml-import` imports a workspace.** `usms.xml`
+  is the index -- nothing else in a workspace lists the simulation units
+  -- and each USM names its soil out of `sols.xml`, its initialisation,
+  its station, its daily climates and one technical and observation file
+  per plant. The 48 USMs of JavaSTICS' `example` import with none
+  refused, giving 49 crop-seasons, 384 irrigations, 2074 series
+  observations and 4 phenology observations.
+
+  It reuses the DSSAT import's machinery, none of that discipline having
+  been DSSAT's: `ChangeSetBuilder` refuses a duplicate identity,
+  `repository.write` puts a USM in one transaction and refuses a shared
+  row that disagrees with one already stored, and a USM failing does not
+  stop the others.
+
+  **Every USM is one simulation of one season**, because the chaining a
+  rotation needs is nowhere in a workspace: there is no `codesuite` in
+  `usms.xml` -- the text form has one and the XML form dropped it -- and
+  searching a whole installation for `demo_Wheat1` finds it in
+  `usms.xml` and in the GUI's log, nowhere else. Nor is it inferable:
+  the three USMs of the documented successive demo share a soil and a
+  station over consecutive years 1992 to 1994, and so do
+  `Miscanthus_2006` through `Miscanthus_2015`, which are ten independent
+  simulations of a perennial. A rotation is therefore declared
+  afterwards, by giving one management several `SeasonOrder` rows. An
+  intercrop is the opposite case: it *is* in the file, as a second
+  `<plante>`, and becomes a second `PlantOrder`.
+
+  `PhenologyObs` and `ObservationSeries` replace what `dailyobs` could
+  not hold. A phenology observation's value *is* a date; a series
+  observation is a value *at* a date, sometimes one per soil layer. The
+  unit decides and never the name: of the 49 variables a JavaSTICS
+  installation declares in `julian day`, 16 are crop stages, the rest
+  being `date_irrigations(1..30)` and `day_cut`, which are management,
+  and `iflos_minus_150` / `iflos_plus_150`, which are derived windows --
+  while `inns` and `innsenes` have the shape `i...s` and are nitrogen
+  stress indices.
+
+  Every conversion inverts a writer rather than a reading of the STICS
+  documentation, which is what settled each one: `HCCF` and `HMINF` are
+  gravimetric against volumetric `Wfc` and `Wwp`; `Hinitf` is a
+  gravimetric water content against `WStockinit`, a percentage of the
+  layer's available water, so reading the initial conditions needs the
+  soil; carbon is the product of `CsurNsol` and the nitrogen stock; and
+  a daily climate file needs no conversion at all, every one of its
+  thirteen columns having a `RAclimateD` column of the same name.
+
+  Four things the corpus taught that no documentation would have:
+  `CsurNsol` is `0.0000` in 36 of 38 soils against its own declared
+  minimum of 8, so taking it at face value would have written an organic
+  carbon of zero for 36 soils; the irrigation date column is spelled
+  `julapI_or_sum_upvt` in 20 technical files and `julapl_or_sum_upvt`,
+  with a lower-case L, in 5; an option is identified by its `nomParam`
+  and not by its `nom`, which is a human label; and a file always
+  carries five horizons where a soil rarely has five layers, so 30
+  horizons of the workspace are padding.
+
+- [ ] A rotation cannot yet be declared from the command line. Importing
+  a successive workspace means importing its USMs and then writing the
+  `SeasonOrder` rows by hand. An `--successive A,B,C` that checks the
+  chain holds -- one soil, one station, contiguous years -- and writes
+  the management would finish the story.
+
+- [ ] The technical file's `cutting` and `thinning` families are read and
+  not mapped: MasterInput has no table for a mowing or a thinning. 10
+  cutting operations in the example workspace.
+
+- [ ] `sdens` is left null: the sowing density is in the technical file's
+  `densitesem`, which the reader has but the mapping does not yet place.
+
