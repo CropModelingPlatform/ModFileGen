@@ -86,7 +86,8 @@ def merge_xml(source, template):
                     raise ValueError(f'{here}: source option {choice!r} absent from v11 choices')
                 dst.set('choix', choice)
                 events.append(dict(state='transferred', path=here, source_path=source_paths[id(src)], source=value(src), target=value(dst)))
-            elif not len(dst) and (dst.text or '').strip():
+            elif not len(dst) and ((dst.text or '').strip() or
+                                  (src.text or '').strip()):
                 dst.text = src.text
                 events.append(dict(state='transferred', path=here, source_path=source_paths[id(src)], source=value(src), target=value(dst)))
         if src is None:

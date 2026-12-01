@@ -570,3 +570,20 @@ commits: a "lost" organic carbon value that was the simple soil
 representation, and a 1.11 s speed gain that was noise across a single pair
 of runs. Repeat a measurement before reporting it, and check whether a
 surprising value is a convention before calling it a bug.
+
+## STICS XML v10-to-v11 migration (2026-12-01)
+
+`agriscale stics-migrate SOURCE --javastics JAVA --out NEW` is independent
+of MasterInput and the engine. `stics_migration/xml_merge.py` owns semantic
+XML matching and dynamic records; `workspace.py` owns reference resolution,
+template selection, general parameter overlays and atomic publication;
+`stics_migrate_command.py` is only the CLI adapter. The source and template
+are never rewritten. A JSON report accounts for transferred/default/dropped
+values; missing source operations must not acquire template example events.
+A known residue-section spelling change is explicit in `SECTION_ALIASES`.
+For plants absent from the v11 catalogue, including `nie`, a structural
+fallback is announced and its new v11 defaults require review. F120 keeps
+its source `Sorg_tec.xml` reference; scenario names do not decide filenames.
+The four-USM Antoine workspace is structurally migrated under
+`runs/antoine_v11_migration`; actual JavaSTICS v11 engine validation remains
+in TODO (the available system Java is version 8, JavaSTICS requires 17).
