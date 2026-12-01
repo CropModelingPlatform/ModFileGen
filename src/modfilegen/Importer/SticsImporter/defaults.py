@@ -17,6 +17,11 @@ from .parameters import read_block
 
 MODEL = 'sticsv11'
 GENERAL_TABLES = ('st_tempopar', 'st_tempopar_2', 'st_tempopar_3')
+#: The general files spell one parameter two ways across v11 revisions:
+#: `param_newform.xml` carries `code_humirac` here and `humirac` elsewhere,
+#: and the dictionary declares `humirac`. Tried only when the literal name
+#: is not declared, so either spelling maps and neither is imposed.
+GENERAL_ALIASES = {'code_humirac': 'humirac', 'humirac': 'code_humirac'}
 
 
 @dataclass(frozen=True)
@@ -117,20 +122,101 @@ class DefaultPlan:
         for name, raw in {**block.params, **block.options}.items():
             self.add(context, name, raw, source)
 
+    @staticmethod
+    def _general_values(root):
+        """Every scalar of a general file, a sectioned one carrying its index.
+
+        `param_gen.xml` states a parameter once per `<choix>` of an
+        `<option>`: `masvolcx` ten times, one per type of pebble, `akres`
+        twenty-one times, one per type of residue. Flattened into one dict
+        the last value wins and the name matches nothing, which is why all
+        23 of them came back unmapped. The dictionary names them by the
+        position of the section -- `masvolcx1` to `masvolcx10`, `akres1` to
+        `akres7` in `st_tempopar_2` and `akres8` to `akres21` in `_3` -- and
+        the `code` attribute equals that position in every `<option>` of
+        both files, with no nesting anywhere: checked, not assumed.
+
+        Yields `(name, index, value)`, `index` being ``None`` outside a
+        section. It is only a candidate: a single-choice section is declared
+        bare (`tnitmax`, `Kamm`, `fnx`), so the caller tries the indexed
+        name and falls back to the plain one.
+        """
+        parents = {child: parent for parent in root.iter() for child in parent}
+        for node in root.iter():
+            if node.tag == 'option':
+                name, raw = node.get('nomParam'), node.get('choix')
+            elif node.tag == 'param':
+                # Stripped, as read_params does: a baseline is stored as the
+                # text it was read as, so the two readers must agree on it.
+                name, raw = node.get('nom'), (node.text or '').strip()
+            else:
+                continue
+            if not name:
+                continue
+            index = None
+            walk = node
+            while walk in parents:
+                walk = parents[walk]
+                if walk.tag == 'choix':
+                    index = walk.get('code')
+                    break
+            yield name.strip(), index, raw
+
+    def _general_name(self, name, index, tables):
+        """The Champ these tables declare for this name, and which table.
+
+        The indexed name first, then the plain one, then the alias -- the
+        dictionary deciding rather than the file's spelling.
+        """
+        spellings = []
+        if index is not None:
+            spellings.append(f'{name}{index}')
+        spellings.append(name)
+        alias = GENERAL_ALIASES.get(name.casefold())
+        if alias:
+            spellings.append(alias)
+        for spelling in spellings:
+            found = [t for t in tables
+                     if (t, spelling.casefold()) in self.definitions]
+            if len(found) > 1:
+                raise ValueError(f'ambiguous general parameter {spelling}')
+            if found:
+                return spelling, found[0]
+        return spellings[0], tables[0]
+
+    @staticmethod
+    def general_paths(workspace, filename):
+        """Where a general file may be, in order, as ``plant/`` is searched.
+
+        The two layouts differ the same way they do for plant files. A
+        JavaSTICS installation keeps them in ``config/`` beside the
+        workspace: ``JavaSTICS-v11.0.0/config/param_gen.xml`` serves
+        ``JavaSTICS-v11.0.0/example``. A migrated workspace carries them at
+        its root, as ``stics_data_v11`` does. Looking only at the root read
+        no general parameters at all for an installation workspace, and
+        silently -- the file simply was not there.
+        """
+        workspace = Path(workspace)
+        return (
+            workspace / filename,
+            workspace / 'config' / filename,
+            workspace.parent / 'config' / filename,
+        )
+
     def general(self, workspace):
         for filename, tables in (('param_gen.xml', GENERAL_TABLES),
                                  ('param_newform.xml', ('st_tempoparv6',))):
-            path = workspace / filename
-            if not path.is_file():
+            path = next((one for one in self.general_paths(workspace, filename)
+                         if one.is_file()), None)
+            if path is None:
                 continue
             root = ET.parse(path).getroot()
-            block = read_block(root)
-            for name, raw in {**block.params, **block.options}.items():
-                name = 'code_humirac' if name == 'humirac' else name
-                candidates = [t for t in tables if (t, name.casefold()) in self.definitions]
-                if len(candidates) > 1:
-                    raise ValueError(f'{path}: ambiguous general parameter {name}')
-                self.add(Context(candidates[0] if candidates else tables[0]), name, raw, str(path))
+            for name, index, raw in self._general_values(root):
+                try:
+                    champ, table = self._general_name(name, index, tables)
+                except ValueError as error:
+                    raise ValueError(f'{path}: {error}') from error
+                self.add(Context(table), champ, raw, str(path))
 
     def simulation(self, seasons, change):
         """Use the very same generated identifiers as the shared-row mapper."""

@@ -2423,15 +2423,25 @@ should be moved to an issue while retaining a short link here.
   was one directory below where the import looked. Its four USMs now import
   with their varieties named, associated plants included.
 
-- [ ] Map the 24 `param_gen.xml`/`param_newform.xml` parameters that
-  `stics_data_v11` reports as unmapped: `masvolcx`, `hcccx`, `engamm`,
-  `orgeng`, `deneng`, `voleng`, `CroCo`, `akres`, `bkres`, `awb`, `bwb`,
-  `cwb`, `ahres`, `bhres`, `kbio`, `yres`, `CNresmin`, `CNresmax`,
-  `qmulchruis0`, `mouillabilmulch`, `kcouvmlch`, `albedomulchresidus`,
-  `Qmulchdec` and `code_humirac`. They are indexed by residue or mulch
-  type, so they are likely declared under another name in `st_tempopar_2`
-  or `_3`; JavaSTICS' `example` reports none, so this is specific to these
-  `param_gen` files.
+- [x] Read a general parameter under the Champ its section names, and find
+  the general files at all. `param_gen.xml` states a parameter once per
+  `<choix>` of an `<option>` -- `masvolcx` ten times, one per type of
+  pebble, `akres` twenty-one times, one per type of residue -- and the
+  dictionary names them by the section's position, which the `code`
+  attribute equals in all 27 options of both files. Read flat the last
+  value won and the bare name matched nothing, so 23 came back unmapped.
+  The indexed name is tried first, then the bare one, a single-choice
+  section being declared bare (`tnitmax`, `Kamm`, `fnx`). `code_humirac`
+  was not an index at all: the dictionary declares `humirac`, and the
+  rename in place went the wrong way, so it is an alias tried both ways
+  when the literal name is not declared.
+
+  `config/` is now searched as `plant/` is. The two layouts differ the
+  same way: an installation keeps the general files in `config/` beside
+  the workspace, a migrated workspace at its root. Looking only at the
+  root read **no general parameter at all** for an installation workspace,
+  and silently. JavaSTICS' `example` goes from 330 baselines to 868, and
+  `stics_data_v11` from 24 unmapped to none.
 
 - [x] Keep a Champ that names a MasterInput column out of the STICS import's
   dictionary plan. `ACMEinputField` is the declaration: `densitesem` is

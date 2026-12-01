@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 from modfilegen import cli
 from modfilegen import stics_import_command
+from modfilegen.Importer.SticsImporter.defaults import DefaultPlan
 from modfilegen.parameter_resolver import ParameterResolver
 from modfilegen.Importer.SticsImporter import identity
 
@@ -204,6 +205,88 @@ def test_a_shared_soil_is_stored_once_however_many_usms_stand_on_it(
     assert len(soils) == len({soil["IdSoil"] for soil in soils})
     assert len(points) == len({point["idPoint"] for point in points})
     assert len(points) <= 48
+
+
+# --- the general files, which the example workspace does not have -----------
+
+
+PARAM_GEN = """<fichierpar nom="param_gen">
+  <formalisme nom="pebbles">
+    <option nomParam="codetycailloux" nom="Types of pebbles" choix="2">
+      <choix code="1" nom="Beauce limestone 1"><param nom="masvolcx">2.20000</param></choix>
+      <choix code="2" nom="Beauce limestone 2"><param nom="masvolcx">1.80000</param></choix>
+      <choix code="3" nom="Lutetian limestone"><param nom="masvolcx">2.10000</param></choix>
+    </option>
+  </formalisme>
+  <formalisme nom="nitrification">
+    <option nomParam="codetypres" nom="Type of residues" choix="1">
+      <choix code="1" nom="yes"><param nom="tnitmax">58.0</param></choix>
+    </option>
+  </formalisme>
+</fichierpar>
+"""
+
+PARAM_NEWFORM = """<fichierparamgen nom="param_newform">
+  <formalisme nom="water stress">
+    <option nomParam="code_humirac" nom="humirac" choix="1">
+      <choix code="1" nom="yes"/>
+      <choix code="2" nom="no"/>
+    </option>
+  </formalisme>
+</fichierparamgen>
+"""
+
+
+def test_a_general_parameter_is_named_by_the_section_it_stands_in(
+    tmp_path, masterinput_copy, modelsdictionary_db
+):
+    """`param_gen.xml` states a parameter once per section, and the
+    dictionary names them by the section's position.
+
+    `masvolcx` appears ten times in a real file, one per type of pebble,
+    and `akres` twenty-one times, one per type of residue. Read flat, the
+    last value wins and the bare name matches no Champ: `stics_data_v11`
+    reported 23 such parameters as unmapped. The dictionary declares
+    `masvolcx1` to `masvolcx10`, and `akres1` to `akres7` in
+    `st_tempopar_2` with `akres8` to `akres21` in `st_tempopar_3`.
+
+    A single-choice section is declared bare -- `tnitmax`, `Kamm`, `fnx` --
+    so the indexed name is a candidate and not a rule. And the dictionary
+    declares `humirac` where this file writes `code_humirac`, the spelling
+    having changed between v11 revisions.
+
+    Written out here because the JavaSTICS `example` workspace carries
+    neither general file, which is exactly why the defect survived it.
+    """
+    (tmp_path / "param_gen.xml").write_text(PARAM_GEN, encoding="utf-8")
+    (tmp_path / "param_newform.xml").write_text(PARAM_NEWFORM, encoding="utf-8")
+
+    master = sqlite3.connect(str(masterinput_copy))
+    dictionary = sqlite3.connect(str(modelsdictionary_db))
+    try:
+        plan = DefaultPlan(dictionary, master)
+        try:
+            plan.general(tmp_path)
+            baselines = dict(plan.baselines)
+            states = {(e["table"], e["parameter"]): e["state"]
+                      for e in plan.events}
+        finally:
+            plan.close()
+    finally:
+        master.close()
+        dictionary.close()
+
+    assert baselines[("st_tempopar", "masvolcx1")] == "2.20000"
+    assert baselines[("st_tempopar", "masvolcx2")] == "1.80000"
+    assert baselines[("st_tempopar", "masvolcx3")] == "2.10000"
+    # Declared bare, so the index is not forced on it.
+    assert baselines[("st_tempopar", "tnitmax")] == "58.0"
+    assert ("st_tempopar", "masvolcx") not in baselines
+    # The option's own value is the code it carries, under the Champ the
+    # dictionary declares rather than the spelling the file uses.
+    assert baselines[("st_tempoparv6", "humirac")] == "1"
+
+    assert "unmapped" not in set(states.values()), states
 
 
 # --- where a plant file is looked for ---------------------------------------
