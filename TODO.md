@@ -2417,6 +2417,22 @@ should be moved to an issue while retaining a short link here.
   colza, fetuque, prairie, timothy, vigne -- and raising there would have
   cost the whole workspace, since one refused USM writes nothing at all.
 
+- [x] Look for a plant file inside the workspace as well as beside it. The
+  two layouts differ: a JavaSTICS workspace is a sibling of `plant/`, a
+  migrated one carries its own, and `stics_data_v11/plant/cowpea_plt.xml`
+  was one directory below where the import looked. Its four USMs now import
+  with their varieties named, associated plants included.
+
+- [ ] Map the 24 `param_gen.xml`/`param_newform.xml` parameters that
+  `stics_data_v11` reports as unmapped: `masvolcx`, `hcccx`, `engamm`,
+  `orgeng`, `deneng`, `voleng`, `CroCo`, `akres`, `bkres`, `awb`, `bwb`,
+  `cwb`, `ahres`, `bhres`, `kbio`, `yres`, `CNresmin`, `CNresmax`,
+  `qmulchruis0`, `mouillabilmulch`, `kcouvmlch`, `albedomulchresidus`,
+  `Qmulchdec` and `code_humirac`. They are indexed by residue or mulch
+  type, so they are likely declared under another name in `st_tempopar_2`
+  or `_3`; JavaSTICS' `example` reports none, so this is specific to these
+  `param_gen` files.
+
 - [ ] Decide what a second workspace imported into the same ModelsDictionary
   should do with `defaultValueOtherSource`. The baseline is re-established
   per import, so importing workspace B reinterprets the overrides workspace
