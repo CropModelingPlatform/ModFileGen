@@ -6,6 +6,24 @@ import traceback
 LAYER_PARAMETERS = ("typecailloux", "infil", "epd")
 
 
+def _carbon_nitrogen(row, defaults):
+    """``CsurNsol``: the measurement where there is one, else the dictionary.
+
+    Carbon is not stored as such -- the file carries the ratio and the
+    nitrogen stock, and ``Soil.OrganicC`` is their product -- so the ratio
+    comes back as the quotient. But a soil may have no measured ratio at
+    all: 36 of the 38 of JavaSTICS' ``example`` carry ``CsurNsol``
+    ``0.0000``, which is a value nobody entered, and the import writes no
+    carbon rather than a carbon of zero. Dividing by that raised a
+    ``TypeError`` and took the whole run with it, where the ratio is a
+    ``paramsol`` Champ the dictionary has always been able to supply.
+    """
+    carbon, nitrogen = row["OrganicC"], row["OrganicNStock"]
+    if carbon is None or not nitrogen:
+        return float(defaults["csurnsol"])
+    return carbon / nitrogen
+
+
 class SticsParamSolConverter(Converter):
     def __init__(self):
         super().__init__()
@@ -36,7 +54,8 @@ class SticsParamSolConverter(Converter):
                 f"{row['RunoffCoefBSoil']:.4f}", f"{row['SoilRDepth']:.4f}",
                 f"{float(defaults['pluiebat']):.4f}", f"{float(defaults['mulchbat']):.4f}",
                 f"{float(defaults['zesx']):.4f}", f"{float(defaults['cfes']):.4f}",
-                f"{float(defaults['z0solnu']):.4f}", f"{row['OrganicC']/row['OrganicNStock']:.4f}",
+                f"{float(defaults['z0solnu']):.4f}",
+                f"{_carbon_nitrogen(row, defaults):.4f}",
                 f"{float(defaults['finert']):.5f}", f"{float(defaults['penterui']):.4f}"
             ]
             file_lines.append(" ".join(line1))

@@ -28,6 +28,7 @@ import xml.etree.ElementTree as ET
 
 from modfilegen.Importer import repository
 from modfilegen.Importer.changeset import ChangeSet
+from modfilegen.Importer.SticsImporter.catalogues import Catalogues
 from modfilegen.Importer.SticsImporter.defaults import DefaultPlan
 from modfilegen.Importer.SticsImporter import identity
 from modfilegen.Importer.SticsImporter.climate import read_climate
@@ -36,12 +37,13 @@ from modfilegen.Importer.SticsImporter.mapping import (
     UsmSources, map_simulation)
 from modfilegen.Importer.SticsImporter.observations import read_observations
 from modfilegen.Importer.SticsImporter.plant import grown_cultivar
+from modfilegen.Importer.SticsImporter.plant_text import write_plant_text
 from modfilegen.Importer.SticsImporter.soil import find_soil
 from modfilegen.Importer.SticsImporter.station import read_station
 from modfilegen.Importer.SticsImporter.technical import read_technical
 from modfilegen.Importer.SticsImporter.workspace import Usm, Workspace, read_workspace
 
-__all__ = ["add_arguments", "perform", "read_usm_sources"]
+__all__ = ["add_arguments", "perform", "plant_files", "read_usm_sources"]
 
 
 def add_arguments(parser):
@@ -57,6 +59,13 @@ def add_arguments(parser):
         help="the directory holding the *_plt.xml files (default: the"
              " workspace, then its sibling plant/ -- which is where a"
              " JavaSTICS installation keeps them)")
+    parser.add_argument(
+        "--cultivars", type=Path, default=None,
+        help="write each plant file's STICS text form into this directory,"
+             " which is the --cultivars folder `agriscale run` then reads."
+             " ListCultOption.FicPlt names the text file either way, since"
+             " that is what the engine reads; without this option the"
+             " files have to be produced some other way")
     parser.add_argument(
         "--successive", action="append", default=None, metavar="A,B,C",
         help="import these USMs as one succession, in the order given:"
@@ -133,6 +142,27 @@ def plant_directories(workspace: Workspace, given: Optional[Path] = None):
     )
 
 
+def plant_files(usms, directories):
+    """Every ``*_plt.xml`` these USMs name, resolved, by the name they used.
+
+    The same search ``_named_cultivar`` makes, kept in one place because
+    the two have to agree: the file a cultivar was named out of is the
+    file whose text form the engine will read.
+    """
+    found = {}
+    for usm in usms:
+        for plant in usm.grown_plants:
+            name = plant.plant_file
+            if not name or name in found:
+                continue
+            for directory in directories:
+                candidate = Path(directory) / name
+                if candidate.is_file():
+                    found[name] = candidate
+                    break
+    return found
+
+
 def _named_cultivar(directories, filename, index, usm_name, problems):
     """The variety a plant it grows is called, or ``None`` with a note.
 
@@ -168,10 +198,19 @@ def read_usm_sources(
     soil = find_soil(usm.soil_name, workspace.path("sols.xml"))
 
     climates = []
-    for name in dict.fromkeys((usm.climate_first, usm.climate_second)):
+    named = {usm.climate_first, usm.climate_second}
+    for name in usm.climate_files:
         path = workspace.path(name)
         if not path.is_file():
-            raise ValueError(f"{usm.name}: no climate file {name}")
+            if name in named:
+                raise ValueError(f"{usm.name}: no climate file {name}")
+            # A year reached by the pattern rather than by name: reported
+            # and not refused, since the weather-coverage check at run time
+            # is what decides whether the gap matters.
+            notes.append(
+                f"{usm.name}: no {name} for a year the window covers,"
+                " so that year has no weather")
+            continue
         climates.append(read_climate(path))
 
     initial = None
@@ -288,6 +327,9 @@ def perform(arguments, stream) -> int:
     totals = {}
     pending = {}
     try:
+        # Two of a workspace's values are classified in MasterInput rather
+        # than stored, so only the target database can name them.
+        catalogues = Catalogues.read(connection)
         plan = DefaultPlan(dictionary, connection)
         plan.general(workspace.directory if hasattr(workspace, 'directory') else Path(arguments.workspace))
         work = [(usm.name, [usm], None) for usm in usms]
@@ -301,7 +343,12 @@ def perform(arguments, stream) -> int:
                 ]
                 for note in notes:
                     print(f"  {note}", file=stream)
-                change = map_simulation(seasons, name, management)
+                printed_notes = list(notes)
+                change = map_simulation(
+                    seasons, name, management, catalogues, notes)
+                for note in notes[len(printed_notes):]:
+                    print(f"  {note}", file=stream)
+                printed_notes = list(notes)
                 plan.simulation(seasons, change)
                 # Plan the complete workspace before replacing any existing data.
                 batch = {}
@@ -325,6 +372,31 @@ def perform(arguments, stream) -> int:
                 f", {len(members)} seasons" if len(members) > 1 else "")
             print(f"  {label}: {len(change)} row(s){seasons_note}"
                   f"{' (dry run)' if arguments.dry_run else ''}", file=stream)
+        # The plant files before the database, and outside the
+        # transaction: a workspace whose plant files cannot be written is
+        # not importable into something runnable, and finding that out
+        # after the commit would leave a database naming files that do not
+        # exist.
+        if arguments.cultivars is not None and not refused:
+            resolved = plant_files(
+                [usm for _, members, _ in work for usm in members],
+                plant_directories(workspace, arguments.plants),
+            )
+            if arguments.dry_run:
+                print(f"  {len(resolved)} plant file(s) to write into"
+                      f" {arguments.cultivars} (dry run)", file=stream)
+            else:
+                try:
+                    for name, source in sorted(resolved.items()):
+                        written = write_plant_text(source, arguments.cultivars)
+                        print(f"  {name} -> {written}", file=stream)
+                except (OSError, ValueError, ET.ParseError) as error:
+                    print(f"workspace not imported -- {error}", file=stream)
+                    return 1
+        elif arguments.cultivars is None and not refused:
+            print("  no --cultivars: ListCultOption.FicPlt names the text"
+                  " plant files, which this import has not written",
+                  file=stream)
         if not arguments.dry_run and not refused:
             try:
                 connection.execute('ATTACH DATABASE ? AS imported_dictionary', (str(dictionary_path),))

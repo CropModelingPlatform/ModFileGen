@@ -86,6 +86,13 @@ def add_arguments(parser):
              " JavaSTICS installation keeps them)",
     )
     parser.add_argument(
+        "--cultivars", type=Path, default=None,
+        help="STICS: write each plant file's STICS text form into this"
+             " directory, which is the --cultivars folder `agriscale run`"
+             " then reads. ListCultOption.FicPlt names the text file"
+             " either way, since that is what the engine reads",
+    )
+    parser.add_argument(
         "--usm", action="append", default=None,
         help="STICS: import only this USM; repeatable (default: every one)",
     )

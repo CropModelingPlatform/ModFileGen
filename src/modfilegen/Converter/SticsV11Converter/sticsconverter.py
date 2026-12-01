@@ -956,6 +956,12 @@ def process_chunk(*args):
         "sticsv11", {"station"},
         {row["idPoint"] for row in chunk if row["idPoint"] is not None},
     )
+    # One query for the chunk, like every other level: the ficini writer
+    # reads an override per idIni and must not go to the database per USM.
+    parameter_resolver.prefetch_initial_conditions(
+        "sticsv11", {"ficini"},
+        {row["idIni"] for row in chunk if row["idIni"] is not None},
+    )
     soil_repository = SoilDataRepository(
         MasterInput_Connection, albedo_strategy=albedo_strategy)
     soil_repository.prefetch(soil_ids)
@@ -1049,7 +1055,8 @@ def process_chunk(*args):
             if iniid not in initable:            
                 ficiniconverter = sticsficiniconverter.SticsFicIniConverter()
                 r = ficiniconverter.export(
-                    simPath, ModelDictionary_Connection, MasterInput_Connection, usmdir, dt=dt
+                    simPath, ModelDictionary_Connection, MasterInput_Connection,
+                    usmdir, dt=dt, parameter_resolver=parameter_resolver,
                 )
                 initable[iniid] = r
                 del ficiniconverter  # Free converter
@@ -1136,6 +1143,18 @@ def process_chunk(*args):
             for plant_role, report_path in reports:
                 if not os.path.exists(report_path):
                     print(f"Warning: {report_path} does not exist")
+                    continue
+                # A USM can legitimately write no report row -- the
+                # example's BareSoil reaches no crop stage -- and an empty
+                # report used to take the whole run's post-processing with
+                # it, `remove_comma` indexing `cod[-1]` of nothing. Said
+                # rather than passed over: a USM with no row is either
+                # bare soil or a simulation that got nowhere, and the two
+                # are told apart by looking, not by silence.
+                if os.path.getsize(report_path) == 0:
+                    print(f"Warning: {report_path} is empty, so this USM"
+                          " contributes no summary row")
+                    os.remove(report_path)
                     continue
 
                 plant_df = create_df_summary(

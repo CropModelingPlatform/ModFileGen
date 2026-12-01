@@ -42,6 +42,51 @@ def _pad_with_zeros(values, context):
     return values + [0.0] * (STICS_LAYER_COUNT - len(values))
 
 
+def _density(value):
+    """The ``densinitial`` line: a root density and four zeroes.
+
+    Written to six significant figures and not to one decimal, because one
+    decimal is not a format for a root density. The vine's first horizon
+    is 0.0044 roots per cm3, ``.1f`` made that ``0.0``, and STICS stopped
+    the run with "the perennial plant must have roots" -- the override the
+    import wrote was being applied and then rounded away. 0.0022 to 30 is
+    the range this corpus uses, and ``g`` carries all of it.
+
+    Four zeroes because the v11 writer carries one horizon and not a
+    profile; the import reports the rest as kept in part.
+    """
+    return f"{float(value):.6g} 0.0 0.0 0.0 0.0"
+
+
+def _with_overrides(defaults, parameter_resolver, id_ini):
+    """``defaults``, with the overrides this ``idIni`` declares applied.
+
+    Without this the whole ``ficini`` override path was inert: the import
+    wrote 270 ``InitialConditionsParameterOverrides`` rows for JavaSTICS'
+    ``example`` and this writer read the ModelsDictionary alone, so every
+    one of them was dead weight. It showed as a refusal from the engine
+    rather than a wrong number -- ``banana`` declares ``stade0`` ``snu``
+    and got the dictionary's ``lev``, and STICS stops on a crop that is
+    planted at a stage that says bare soil.
+
+    ``ParameterResolver`` already had the level: ``prefetch_initial_conditions``
+    and ``resolve_initial_conditions`` are the same shape as the management
+    ones ``fictec`` uses. Only the asking was missing.
+    """
+    if parameter_resolver is None:
+        return defaults
+    resolved = parameter_resolver.resolve_initial_conditions(
+        "sticsv11", "ficini", id_ini)
+    values = dict(defaults)
+    for champ in defaults:
+        if parameter_resolver.has_initial_conditions_override(
+                "sticsv11", "ficini", champ, id_ini):
+            # The resolver normalises its keys and the writer indexes by
+            # the Champ's own spelling, so the lookup crosses over here.
+            values[champ] = resolved[champ.casefold()]
+    return values
+
+
 class SticsFicIniConverter(Converter):
     def __init__(self):
         super().__init__()
@@ -54,6 +99,7 @@ class SticsFicIniConverter(Converter):
         usmdir,
         season_order=None,
         dt=1,
+        parameter_resolver=None,
     ):
         file_name = "ficini.txt"
         file_lines = []
@@ -76,7 +122,7 @@ class SticsFicIniConverter(Converter):
             WHERE SimUnitList.idSim = ?
         """
         defaults_frame = pd.read_sql_query(defaults_query, ModelDictionary_Connection)
-        defaults = defaults_frame.set_index("Champ")["dv"].to_dict()
+        dictionary_defaults = defaults_frame.set_index("Champ")["dv"].to_dict()
         data = pd.read_sql_query(main_query, master_input_connection, params=(id_sim,))
 
         option_column = _column_name(data.columns, "option")
@@ -90,6 +136,8 @@ class SticsFicIniConverter(Converter):
 
         for row in data.to_dict(orient="records"):
             id_ini = str(_value(row, "idIni"))
+            defaults = _with_overrides(
+                dictionary_defaults, parameter_resolver, id_ini)
             soil_option = str(_value(row, "SoilOption", "simple")).lower()
             initial_option = (
                 str(_value(row, "option", "simple")).lower()
@@ -137,7 +185,7 @@ class SticsFicIniConverter(Converter):
             file_lines.append(f"{float(defaults['QNplante0']):.1f}")
             file_lines.append(f"{float(defaults['restemp0']):.1f}")
             file_lines.append("densinitial")
-            file_lines.append(f"{float(defaults['densinitial']):.1f} 0.0 0.0 0.0 0.0")
+            file_lines.append(_density(defaults["densinitial"]))
             file_lines.append(":plante:")
             if nbplt == 1:
                 file_lines.extend([""] * 4)
@@ -159,7 +207,7 @@ class SticsFicIniConverter(Converter):
                 file_lines.append(f"{float(defaults['QNplante0_2']):.1f}")
                 file_lines.append(f"{float(defaults['restemp0_2']):.1f}")
                 file_lines.append(":densinitial:")
-                file_lines.append(f"{float(defaults['densinitial_2']):.1f} 0.0 0.0 0.0 0.0")
+                file_lines.append(_density(defaults["densinitial_2"]))
 
             soil_data = pd.read_sql_query(
                 "SELECT * FROM SoilLayers WHERE Lower(idsoil) = Lower(?) ORDER BY NumLayer",

@@ -369,6 +369,7 @@ def load_static_stics_files(package):
 def create_context(
     mi, md, directory_path, temp_dir, pltfolder, package, dt,
     soil_ids=None, q0_strategy="default", management_ids=None, point_ids=None,
+    ini_ids=None,
     stics_executable=None, albedo_strategy="measured", output_options=None,
 ):
     template_rap, var, prof = load_static_stics_files(package)
@@ -430,6 +431,9 @@ def create_context(
     context["parameter_resolver"].prefetch_point(
         "sticsv11", {"station"}, set(point_ids or ())
     )
+    context["parameter_resolver"].prefetch_initial_conditions(
+        "sticsv11", {"ficini"}, set(ini_ids or ())
+    )
     context["coordinate_resolver"] = CoordinateResolver(context["master"])
     context["coordinate_resolver"].prefetch(set(point_ids or ()))
     context["soil_repository"] = SoilDataRepository(
@@ -490,6 +494,7 @@ def generate_season_inputs(simulation, season, context):
     sticsficiniconverter.SticsFicIniConverter().export(
         sim_path, context["dictionary"], context["master"], str(usmdir),
         season_order=management_season_order, dt=context["dt"],
+        parameter_resolver=context["parameter_resolver"],
     )
     sticsclimatconverter.SticsClimatConverter().export(
         sim_path,
@@ -549,6 +554,13 @@ def collect_reports(
         if not report.exists():
             print(f"Warning: {report} does not exist", flush=True)
             continue
+        if report.stat().st_size == 0:
+            # As on the standard path: a season that reached no stage
+            # writes nothing, and that cannot be allowed to end the run.
+            print(f"Warning: {report} is empty, so this season contributes"
+                  " no summary row", flush=True)
+            report.unlink()
+            continue
         lines = report.read_text().splitlines()
         if lines and "ansemis" not in lines[0]:
             report.write_text(report_header + "\n" + "\n".join(lines) + "\n")
@@ -574,6 +586,7 @@ def process_simulation(
             soil_ids={simulation["idsoil"]},
             management_ids={simulation["idMangt"]},
             point_ids={simulation["idPoint"]},
+            ini_ids={simulation["idIni"]},
             q0_strategy=q0_strategy,
         )
     usm_dirs = []
@@ -668,6 +681,7 @@ def process_simulation_batch(
         soil_ids={simulation["idsoil"] for simulation in simulations},
         management_ids={simulation["idMangt"] for simulation in simulations},
         point_ids={simulation["idPoint"] for simulation in simulations},
+        ini_ids={simulation["idIni"] for simulation in simulations},
         q0_strategy=q0_strategy,
         stics_executable=stics_executable,
         albedo_strategy=albedo_strategy,

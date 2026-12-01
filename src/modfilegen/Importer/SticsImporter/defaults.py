@@ -101,20 +101,35 @@ class DefaultPlan:
         else:
             if not context.owner:
                 raise ValueError(f'{source}: conflicting global value for {table}.{champ}')
-            target, identifiers = context.owner
-            values = dict(identifiers, Model=MODEL, TargetTable=table, Parameter=champ, Value=str(raw))
-            if target == 'SoilParameterOverrides':
-                values['NumLayer'] = context.layer
-            columns = tuple(k for k in values if k != 'Value')
-            row = Row(target, values, columns)
-            row_key = (target, row.identity())
-            previous = self.rows.get(row_key)
-            if previous is not None and previous.values != values:
-                raise ValueError(f'{source}: inconsistent values for shared scope {row_key}')
-            self.rows[row_key] = row
+            self.override(context, table, champ, raw, source)
             state = 'override'
         self.events.append(dict(state=state, table=table, parameter=champ, source=source,
                                 value=raw, owner=dict(context.owner[1]) if context.owner else {}))
+
+    def override(self, context, table, champ, raw, source):
+        """One scoped difference, as the override row its owner takes.
+
+        Split out of :meth:`add` because a shared Champ needs it too.
+        `profmes` is declared as `SoilTotalDepth`, so it never reaches the
+        dictionary plan, and yet in STICS it is a property of the
+        measurement and can differ from the soil's depth -- 160 against
+        155 in the workspace this was found on. The writer already reads a
+        management override for it, so the difference has somewhere to go.
+        """
+        target, identifiers = context.owner
+        values = dict(identifiers, Model=MODEL, TargetTable=table,
+                      Parameter=champ, Value=str(raw))
+        if target == 'SoilParameterOverrides':
+            values['NumLayer'] = context.layer
+        columns = tuple(k for k in values if k != 'Value')
+        row = Row(target, values, columns)
+        row_key = (target, row.identity())
+        previous = self.rows.get(row_key)
+        if previous is not None and previous.values != values:
+            raise ValueError(
+                f'{source}: inconsistent values for shared scope {row_key}')
+        self.rows[row_key] = row
+        return row
 
     def block(self, context, root, source):
         """Read scalar params/options; never mistake intervention rows for defaults."""
@@ -241,8 +256,11 @@ class DefaultPlan:
                             and r.values['PlantOrder'] == index + 1)
                 owner = ('CropManagementParameterOverrides', tuple(
                     (k, crop.values[k]) for k in ('idMangt', 'SeasonOrder', 'PlantOrder')))
-                self.block(Context(f'fictec{index + 1}', owner),
-                           ET.parse(technical.source_file).getroot(), technical.source_file)
+                table = f'fictec{index + 1}'
+                context = Context(table, owner)
+                self.block(context, ET.parse(technical.source_file).getroot(),
+                           technical.source_file)
+                self.measurement_depth(context, technical, soil)
             if sources.initial:
                 ini = sources.initial
                 context = Context('ficini', ('InitialConditionsParameterOverrides',
@@ -282,6 +300,37 @@ class DefaultPlan:
                                 source=ini.source_file, value=profile))
                 for node in root.findall('snow/*'):
                     self.add(context, node.tag, node.text, ini.source_file)
+
+    def measurement_depth(self, context, technical, soil):
+        """`profmes` as a management override when it is not the soil's depth.
+
+        The one shared Champ of the five whose column belongs to another
+        thing entirely. `ACMEinputField` sends `fictec.profmes` to
+        `Soil.SoilTotalDepth`, so the import stored nothing and the writer
+        emitted the soil's depth: 155 where `Sorg_tec.xml` says 160, 135
+        where `Cowpea_tec.xml` says 140. In STICS it is the depth the water
+        and nitrogen balances are reported over and so a property of the
+        management; in MasterInput it is a property of the soil. Where the
+        two agree nothing is written, which is the same rule the rest of
+        the plan follows.
+        """
+        depth = technical.params_number('profmes')
+        if depth is None:
+            return
+        total = soil.total_depth
+        if total is not None and abs(float(depth) - float(total)) < 1e-9:
+            self.events.append(dict(
+                state='shared', table=context.table, parameter='profmes',
+                source=technical.source_file, value=depth,
+                column='SoilTotalDepth'))
+            return
+        raw = technical.params.get('profmes', str(depth))
+        self.override(context, context.table, 'profmes', raw,
+                      technical.source_file)
+        self.events.append(dict(
+            state='override', table=context.table, parameter='profmes',
+            source=technical.source_file, value=raw,
+            owner=dict(context.owner[1]) if context.owner else {}))
 
     def publish(self, connection):
         """Called after ATTACH and BEGIN, before the experiment write/commit."""

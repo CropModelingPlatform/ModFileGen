@@ -78,7 +78,9 @@ def test_a_dry_run_reads_and_maps_and_writes_nothing(run, masterinput_copy, caps
     assert run(masterinput_copy, "--usm", "maize", "--dry-run") == 0
 
     assert counts(masterinput_copy, "SimUnitList", "RAclimateD") == before
-    assert "maize: 436 row(s) (dry run)" in capsys.readouterr().out
+    # 436 of the USM's own, plus the eight rows a NO_POLICY code points at:
+    # four policies of zero operations and the zero operation of each.
+    assert "maize: 444 row(s) (dry run)" in capsys.readouterr().out
 
 
 @needs_example
@@ -185,7 +187,9 @@ def test_the_whole_workspace_imports_with_its_observations(run, masterinput_copy
     assert added["SimUnitList"] == 48
     # 48 USMs and one intercrop, which is two crop-seasons.
     assert added["CropManagement"] == 49
-    assert added["IrrigationFOperations"] == 384
+    # 384 irrigations, plus the zero operation a management with no
+    # irrigation policy points at.
+    assert added["IrrigationFOperations"] == 385
     assert added["PhenologyObs"] == 4
     assert added["ObservationSeries"] == 2074
 
@@ -706,3 +710,254 @@ def test_replacement_preserves_catalogues_and_rolls_back_refused_workspace(run, 
     assert run(masterinput_copy, '--usm', 'maize', '--usm', 'sorghum') == 1
     with sqlite3.connect(masterinput_copy) as connection:
         assert list(connection.iterdump()) == before
+
+
+# --- the five gaps between the import and a run ----------------------------
+#
+# Each of these was found by running an imported database through STICS v11
+# rather than by reading the code. Three stopped the run outright and two
+# changed the numbers in silence, and all five are the same mistake: a value
+# the writer reads from somewhere the import was not writing.
+
+
+@needs_example
+def test_a_runoff_coefficient_is_named_as_a_runoff_class(run, masterinput_copy):
+    """``ruisolnu`` has no column: it is a class of ``RunoffTypes``.
+
+    ``param.sol`` formats ``RunoffCoefBSoil`` unconditionally and reaches it
+    through ``Soil.RunoffType``, so a null was not a default but a
+    ``TypeError`` before the first USM was written. All but one of the 38
+    soils of the example carry 0.0, which is the "no runoff" class.
+    """
+    assert run(masterinput_copy, "--usm", "maize") == 0
+
+    soil = rows(
+        masterinput_copy,
+        "SELECT Soil.RunoffType, RunoffTypes.RunoffCoefBSoil AS coefficient"
+        " FROM Soil JOIN RunoffTypes"
+        " ON RunoffTypes.RunoffType = Soil.RunoffType"
+        " WHERE Soil.IdSoil = ?", identity.soil("solmais"))
+
+    assert len(soil) == 1, "the soil names exactly one runoff class"
+    assert soil[0]["coefficient"] == 0.0
+
+
+@needs_example
+def test_the_profile_stones_come_from_the_first_layer(run, masterinput_copy):
+    """``cailloux`` is a layer's in STICS and the profile's in MasterInput.
+
+    ``param.sol`` writes ``Soil.cf`` on all five layer lines, so there is one
+    value to carry and the first layer is it. A null raised the same
+    ``TypeError`` the runoff class did, one line further down.
+    """
+    assert run(masterinput_copy, "--usm", "barley") == 0
+
+    soil = rows(
+        masterinput_copy, "SELECT cf FROM Soil WHERE IdSoil = ?",
+        identity.soil("soil_barley"))
+    layers = rows(
+        masterinput_copy,
+        "SELECT cf FROM SoilLayers WHERE idsoil = ? ORDER BY NumLayer",
+        identity.soil("soil_barley"))
+
+    assert soil[0]["cf"] is not None
+    assert soil[0]["cf"] == layers[0]["cf"]
+
+
+@needs_example
+def test_a_profile_of_stones_is_kept_in_part_and_said_so(
+    run, masterinput_copy, capsys
+):
+    """``soil_barley`` goes 0, 0, 0, 15: one value can be carried, not four."""
+    assert run(masterinput_copy, "--usm", "barley") == 0
+
+    assert "cailloux differs by layer" in capsys.readouterr().out
+
+
+@needs_example
+def test_the_simulated_altitude_reaches_its_column(run, masterinput_copy):
+    """``altisimul`` is ``Coordinates.altitude``, and is not ``altistation``.
+
+    Left null it wrote ``-99`` into ``station.txt``, silently, and with
+    ``codaltitude`` at 2 the altitude correction of temperature is live --
+    so the whole simulation shifted on a value nobody had entered.
+    """
+    assert run(masterinput_copy, "--usm", "maize") == 0
+
+    point = rows(
+        masterinput_copy, "SELECT altitude, latitudeDD FROM Coordinates")
+    assert point[0]["altitude"] is not None
+    assert point[0]["latitudeDD"] is not None
+
+
+@needs_example
+def test_a_residue_application_is_named_so_the_writer_keeps_it(
+    run, masterinput_copy
+):
+    """``coderes`` is a row of ``ListResidues``, and the writer inner-joins it.
+
+    A null ``TypeResidues`` did not default: it dropped the whole residue
+    block of ``fictec1.txt`` to ``nbjres 0``, so a manure application
+    disappeared from the technical file without a word. ``Crespc`` has no
+    column either and comes back through ``NFerti``, which the writer reads
+    as ``100 * CNferti * NFerti``.
+    """
+    assert run(masterinput_copy, "--usm", "maize") == 0
+
+    operations = rows(
+        masterinput_copy,
+        "SELECT TypeResidues, CNferti, NFerti, Qmanure"
+        " FROM OrganicFOperations"
+        " WHERE OFertiPolicyCode <> '0'")
+
+    assert operations, "the maize management applies a residue"
+    for operation in operations:
+        assert operation["TypeResidues"] is not None, operation
+        # The STICS code the writer reads back has to exist.
+        assert rows(
+            masterinput_copy,
+            "SELECT idresidueStics FROM ListResidues WHERE TypeResidues = ?",
+            operation["TypeResidues"])[0]["idresidueStics"] is not None
+        if operation["CNferti"] and operation["NFerti"]:
+            carbon = 100 * operation["CNferti"] * operation["NFerti"]
+            # A carbon content of dry matter, as a percentage: the missing
+            # hundred wrote 0.33 where STICS wants 33.
+            assert 1 < carbon < 100, carbon
+
+
+@needs_example
+def test_the_plant_file_is_named_in_the_format_the_engine_reads(
+    run, masterinput_copy, tmp_path
+):
+    """``FicPlt`` named the XML, and the writer copies that file verbatim.
+
+    ``sticsficplt1converter`` does a ``shutil.copyfile`` into
+    ``ficplt1.txt``, and the engine reads the STICS text format, so naming
+    ``maize_plt.xml`` killed every run on its first USM. ``--cultivars``
+    writes the text form; the name in the database is the text one either
+    way, because that is what the engine will be handed.
+    """
+    cultivars = tmp_path / "cultivars"
+    assert run(masterinput_copy, "--usm", "maize",
+               "--cultivars", cultivars) == 0
+
+    named = rows(masterinput_copy, "SELECT FicPlt FROM ListCultOption")
+    assert named, "the maize management grows one plant"
+    for row in named:
+        assert row["FicPlt"].endswith(".txt"), row
+        assert (cultivars / row["FicPlt"]).is_file()
+
+
+@needs_example
+def test_the_measurement_depth_is_the_managements_and_not_the_soils(
+    run, masterinput_copy
+):
+    """``profmes`` is ``SoilTotalDepth``, and the two can disagree.
+
+    ``ACMEinputField`` sends it to the soil's depth, so the import stored
+    nothing and the writer emitted the soil's: 120 for ``wheat``, whose
+    technical file says 60. 33 of the example's USM-plants disagree this
+    way. The writer already reads a management override for ``profmes``, so
+    the difference has somewhere to go.
+    """
+    assert run(masterinput_copy, "--usm", "wheat", "--usm", "maize") == 0
+
+    override = rows(
+        masterinput_copy,
+        "SELECT Value FROM CropManagementParameterOverrides"
+        " WHERE Parameter = 'profmes' AND idMangt = ?",
+        identity.management("wheat"))
+    assert [one["Value"] for one in override] == ["60.00000"]
+
+    # maize measures over its soil's whole depth, so nothing is written:
+    # an override is a difference, never a copy.
+    assert rows(
+        masterinput_copy,
+        "SELECT Value FROM CropManagementParameterOverrides"
+        " WHERE Parameter = 'profmes' AND idMangt = ?",
+        identity.management("maize")) == []
+
+
+@needs_example
+def test_the_rows_a_no_policy_code_points_at_are_written(run, masterinput_copy):
+    """``NO_POLICY`` is a code, and a code needs its rows.
+
+    The writers join ``CropManagement`` to each policy table **and
+    inner-join its operations**, so a management with no tillage matched
+    nothing at all and ``sticsfictec1converter`` raised ``IndexError`` on
+    ``dataTill[0]``. The fixture has always carried both rows per family;
+    ``repository.write`` clears experiment inputs, so an import that does
+    not write them back leaves a database that cannot be exported -- which
+    is how importing into an already-imported database stopped running.
+    """
+    from modfilegen.Importer.SticsImporter.mapping import (
+        NO_POLICY, OPERATION_TABLES)
+
+    # barley uses no tillage policy at all, so it is the one that needs them.
+    assert run(masterinput_copy, "--usm", "barley") == 0
+
+    for family in OPERATION_TABLES:
+        (policy_table, operation_table, policy_key, operation_key,
+         count_column, *_) = OPERATION_TABLES[family]
+        policy = rows(
+            masterinput_copy,
+            f"SELECT {count_column} AS count FROM {policy_table}"
+            f" WHERE {policy_key} = ?", NO_POLICY)
+        assert [one["count"] for one in policy] == [0], policy_table
+        operation = rows(
+            masterinput_copy,
+            f"SELECT {operation_key} AS id FROM {operation_table}"
+            f" WHERE {policy_key} = ?", NO_POLICY)
+        assert [one["id"] for one in operation] == [NO_POLICY], operation_table
+
+    # And the join the writer makes finds exactly one row.
+    assert len(rows(
+        masterinput_copy,
+        "SELECT SoilTillPolicy.NumTillOperations FROM SoilTillPolicy"
+        " INNER JOIN SoilTillageOperations"
+        " ON SoilTillPolicy.SoilTillPolicyCode"
+        "  = SoilTillageOperations.SoilTillPolicyCode"
+        " WHERE SoilTillPolicy.SoilTillPolicyCode = ?", NO_POLICY)) == 1
+
+
+@needs_example
+def test_a_single_layer_soil_carries_the_profile_columns_the_writer_reads(
+    run, masterinput_copy
+):
+    """A one-layer soil is ``simple``, and ``param.sol``'s simple branch
+    reads the water contents and the bulk density off ``Soil`` rather than
+    off ``SoilLayers``. With one layer the profile *is* the layer; left
+    unwritten they were nulls and ``solfraise`` divided None by None."""
+    assert run(masterinput_copy, "--usm", "strawberry") == 0
+
+    soil = rows(
+        masterinput_copy,
+        "SELECT SoilOption, bd, Wfc, Wwp FROM Soil WHERE IdSoil = ?",
+        identity.soil("solfraise"))[0]
+    layer = rows(
+        masterinput_copy,
+        "SELECT bd, Wfc, Wwp FROM SoilLayers WHERE idsoil = ?",
+        identity.soil("solfraise"))
+
+    assert soil["SoilOption"] == "simple" and len(layer) == 1
+    assert (soil["bd"], soil["Wfc"], soil["Wwp"]) == (
+        layer[0]["bd"], layer[0]["Wfc"], layer[0]["Wwp"])
+
+
+@needs_example
+def test_a_ratio_nobody_entered_does_not_become_the_dictionary_baseline(
+    run, masterinput_copy
+):
+    """``CsurNsol`` said two things at once: a zero was "never entered" for
+    ``Soil.OrganicC`` and "the value" for the dictionary, so the first of
+    the example's 36 zeroes became the imported baseline every soil then
+    fell back on -- a soil carbon-to-nitrogen ratio of nought."""
+    assert run(masterinput_copy) == 0
+
+    baseline = rows(
+        run.dictionary,
+        "SELECT defaultValueOtherSource AS imported FROM Variables"
+        " WHERE lower(model) = 'sticsv11' AND [Table] = 'paramsol'"
+        " AND Champ = 'CsurNsol'")[0]["imported"]
+
+    assert baseline is not None and float(baseline) > 0, baseline

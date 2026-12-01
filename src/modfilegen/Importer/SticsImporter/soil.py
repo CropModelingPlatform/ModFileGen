@@ -16,7 +16,7 @@ STICS             MasterInput
 ``norg``          ``Soil.OrganicNStock``
 ``pH``            ``Soil.pH``
 ``albedo``        ``Soil.albedo``
-``ruisolnu``      the bare-soil runoff coefficient of ``RunoffTypes``
+``ruisolnu``      ``Soil.RunoffType``, named through ``RunoffTypes``
 ``obstarac``      ``Soil.SoilRDepth``
 ``CsurNsol``      ``OrganicC / OrganicNStock``, so C comes back as a product
 ``epc``           a layer's thickness, ``Ldown - Lup``
@@ -25,6 +25,17 @@ STICS             MasterInput
 ``DAF``           ``bd``
 ``cailloux``      ``Soil.cf``, which is the profile's and not a layer's
 ================  ==========================================
+
+``ruisolnu`` and ``cailloux`` are the two the writer does not read
+straight. There is no ``Soil`` column for a runoff coefficient: the
+writer reaches it through ``Soil.RunoffType`` into the ``RunoffTypes``
+catalogue, so the import has to name a class rather than store a number,
+which is :class:`~modfilegen.Importer.SticsImporter.catalogues.Catalogues`'
+job. And ``cailloux`` is a column of a layer in STICS and a column of the
+profile in MasterInput -- ``param.sol`` writes ``Soil.cf`` on all five
+layer lines -- so a soil whose layers disagree is kept in part, the first
+layer standing for the profile. Three of the 38 soils of JavaSTICS'
+``example`` do disagree: ``Ser_Gr`` goes 40, 60, 85, 65, 65.
 
 The two water contents are the conversion to be careful with. STICS
 holds them per unit **mass** and MasterInput per unit **volume**, so the
@@ -56,6 +67,7 @@ from modfilegen.Importer.SticsImporter.parameters import (
 __all__ = [
     "LAYER_COLUMNS",
     "MEASURED",
+    "RUNOFF",
     "MODEL_PARAMETERS",
     "SoilLayer",
     "SticsSoil",
@@ -77,6 +89,11 @@ MEASURED: Dict[str, str] = {
     "albedo": "albedo",
     "obstarac": "SoilRDepth",
 }
+
+#: ``param.sol``'s own name for the bare-soil runoff coefficient. Kept out
+#: of :data:`MEASURED` because it is not a column: it is a class of the
+#: ``RunoffTypes`` catalogue, which only the target database can name.
+RUNOFF = "ruisolnu"
 
 #: The scalars the writer takes from the ModelsDictionary instead of from
 #: the database. Read, but kept apart from the measurements: storing them
@@ -133,6 +150,31 @@ class SticsSoil:
 
     #: ``CsurNsol`` when the file gave one inside its own declared bounds.
     carbon_nitrogen_ratio: Optional[float] = None
+    #: ``ruisolnu``, to be named as a ``RunoffTypes`` class and not stored.
+    runoff_coefficient: Optional[float] = None
+
+    @property
+    def coarse_fragments(self) -> Optional[float]:
+        """``Soil.cf``: the profile's stones, which is its first layer's.
+
+        STICS holds ``cailloux`` per layer and MasterInput per profile,
+        and ``param.sol`` writes the profile value on every layer line.
+        The first layer therefore stands for the profile, and
+        :attr:`uneven_coarse_fragments` says when that lost something.
+        """
+        return self.layers[0].coarse_fragments if self.layers else None
+
+    @property
+    def uneven_coarse_fragments(self) -> Optional[Tuple[float, ...]]:
+        """Every layer's ``cailloux`` when they do not agree, else ``None``.
+
+        Returned rather than raised: the writer can only carry one, so a
+        profile of stones is a limit of the export and not a defect in the
+        source -- the same choice ``densinitial`` already makes.
+        """
+        values = tuple(
+            layer.coarse_fragments or 0.0 for layer in self.layers)
+        return values if len(set(values)) > 1 else None
 
     @property
     def organic_carbon(self) -> Optional[float]:
@@ -252,9 +294,17 @@ def _read_soil(block: Block, source: str) -> SticsSoil:
     layers, layer_problems = _read_layers(block)
     model = {
         name: block.params[name]
-        for name in MODEL_PARAMETERS + ("CsurNsol",)
+        for name in MODEL_PARAMETERS
         if name in block.params
     }
+    # ``CsurNsol`` only where the file means one, by the same test
+    # :attr:`SticsSoil.organic_carbon` uses. Stored unconditionally it said
+    # two things at once: a zero was "never entered" for the column and
+    # "the value" for the dictionary, so the first of the example's 36
+    # zeroes became the imported baseline every soil then fell back on --
+    # a soil carbon-to-nitrogen ratio of nought.
+    if _carbon_nitrogen_ratio(block) is not None:
+        model["CsurNsol"] = block.params["CsurNsol"]
     return SticsSoil(
         name=block.name,
         measured=measured,
@@ -264,6 +314,7 @@ def _read_soil(block: Block, source: str) -> SticsSoil:
         source_file=source,
         problems=tuple(problems) + layer_problems,
         carbon_nitrogen_ratio=_carbon_nitrogen_ratio(block),
+        runoff_coefficient=block.number(RUNOFF),
     )
 
 

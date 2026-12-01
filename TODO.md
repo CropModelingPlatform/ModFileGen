@@ -2461,6 +2461,232 @@ should be moved to an issue while retaining a short link here.
   rows are replaced wholesale -- so the choice is between a dictionary
   baseline fixed once and a baseline scoped per experiment.
 
+- [x] **The five gaps between `agriscale import --model stics` and
+  `agriscale run --model stics` are closed, and the imported workspace
+  runs.** Each was found by putting an imported database through STICS v11
+  rather than by reading the code. Three stopped the run outright and two
+  changed the numbers in silence, and all five were the same mistake: a
+  value the writer reads from somewhere the import was not writing. The
+  fix for each was derived from `Converter/SticsV11Converter`, because
+  whatever the writer does on the way out is what has to be undone on the
+  way in.
+
+  1. *`paramsol.ruisolnu`.* It has no column: it is a class of the
+     `RunoffTypes` catalogue, which `param.sol` reaches through
+     `Soil.RunoffType` and formats unconditionally, so a null was not a
+     default but a `TypeError` before the first USM was written. Only the
+     target database can name a class, so `SticsImporter/catalogues.py`
+     reads `RunoffTypes` and `ListResidues` out of it. An exact
+     coefficient matches exactly; anything else takes the nearest class
+     and says so, because `RunoffTypes` classifies a continuous
+     coefficient -- and a refusal would cost the whole import, one refused
+     USM writing no workspace at all.
+  2. *`cailloux`.* A column of a layer in STICS and of the profile in
+     MasterInput: `param.sol` writes `Soil.cf` on all five layer lines.
+     The first layer now stands for the profile, and a soil whose layers
+     disagree is reported as kept in part -- 3 of the 38 soils of
+     JavaSTICS' `example` do, `Ser_Gr` going 40, 60, 85, 65, 65.
+  3. *The plant file.* `ListCultOption.FicPlt` named `sorghum_plt.xml` and
+     `sticsficplt1converter` copies that file **verbatim** into
+     `ficplt1.txt`, which the engine reads as the STICS text format, so
+     every run died on its first USM. `SticsImporter/plant_text.py` writes
+     the text form, `FicPlt` names it, and `--cultivars DIR` is where it
+     goes -- the same folder `agriscale run --cultivars` then reads. The
+     format is not assumed: walked depth-first, a v11 `<fichierplt>` gives
+     exactly the file JavaSTICS generates from it, 716 lines for sorghum
+     and 822 for cowpea, species and every variety, and that is the test.
+     A v10 file is refused by name, being six parameters short of the
+     height formalism and those being in no dictionary table, so
+     `stics-migrate` is what supplies them.
+  4. *`station.altisimul`.* `Coordinates.altitude`, left null, so
+     `station.txt` got `-99` against the workspace's 800 -- and
+     `codaltitude` is 2 there, so the altitude correction of temperature
+     was live and the whole simulation shifted. It joins `latitude` in the
+     station reader's `MEASURED`; `altistation`, which is a different
+     thing, stays a point override.
+  5. *`coderes`.* `OrganicFOperations.TypeResidues` was never written, and
+     `sticsfictec1converter` joins `ListResidues` on it, so the join
+     dropped the row and `fictec1.txt` came out with `nbjres 0`: 1.5 t of
+     manure at C/N 53 on day 135 vanished from every management that had
+     one. `Qmanure` is now stored in kg as the writer expects -- straight
+     across, 1.5 t came back as 0.001 -- and `Crespc` comes back through
+     `NFerti`, which needed the writer corrected too: it emitted
+     `CNferti * NFerti` where `NFerti` is a fraction of dry matter, the
+     convention the DSSAT import documents and the fixture carries at
+     0.011, so a carbon content of 33% was written as 0.33. `Nminres` is
+     the mineral share of the residue and not its nitrogen content, so it
+     is no longer written out of the same column; it stays a dictionary
+     parameter.
+
+  Measured on the migrated `AntoineDataV11` workspace: 4 USMs imported, 0
+  refused, 868 baseline / 764 equal / 10 override / 32 shared, the plant
+  files written, and the run clean -- no `stics_errors.log` entry, 6
+  summary rows, 1386 daily, 21840 profile. Against the workspace's own
+  files, `station.txt` now matches on **44 of 44** parameters where it
+  matched on 43, `param.sol` value for value, `ficplt1.txt` exactly, and
+  `fictec1.txt`'s residue line reads `135 1 1.5 40.0 53.0 0.00 0.00`
+  against the source's `135 1 1.5 40 53 0 0`. The silent two were not
+  cosmetic: the cowpea yield goes from 0.641 to 1.227 t/ha once the manure
+  and the real altitude are in.
+
+- [x] `fictec.profmes` is the management's and not the soil's.
+  `ACMEinputField` sends it to `SoilTotalDepth`, so the import stored
+  nothing and the writer emitted the soil's depth: 155 where
+  `Sorg_tec.xml` says 160, and **33 of the example's USM-plants** disagree
+  this way -- `wheat` measured over 120 cm where its technical file says
+  60. In STICS it is the depth the water and nitrogen balances are
+  reported over, so it is a property of the management; in MasterInput it
+  is a property of the soil. The writer already read a management override
+  for it, so `DefaultPlan.measurement_depth` writes one where the two
+  differ and nothing where they agree, which is the rule the rest of the
+  plan follows. `DefaultPlan.override` was split out of `add` to let a
+  shared Champ reach it.
+
+- [x] **Six more gaps, which only JavaSTICS' `example` showed.** The
+  Antoine workspace ran clean after the first five; the example is a much
+  harder corpus -- 38 soils, perennials, an intercrop, a greenhouse
+  strawberry, a bare-soil USM -- and each of these stopped it dead. They
+  are the same family as the first five and were found the same way, by
+  running and reading what broke.
+
+  6. *`paramsol.CsurNsol`.* 36 of the 38 soils carry `0.0000`, a ratio
+     nobody entered, and the import rightly writes no `Soil.OrganicC`
+     rather than a carbon of zero -- then the writer divided
+     `OrganicC / OrganicNStock` to recover the ratio and raised a
+     `TypeError`. It is a `paramsol` Champ the dictionary has always been
+     able to supply, so `_carbon_nitrogen` takes the measurement where
+     there is one and the dictionary otherwise. The import had the same
+     rule in two minds: a zero was "never entered" for the column and "the
+     value" for the dictionary, so the first zero became the imported
+     baseline every soil fell back on. `soil.py` now applies
+     `_carbon_nitrogen_ratio` to both, and the example's baseline is 8.67
+     with 8.9 and 9 as soil overrides.
+  7. *The whole `ficini` override path was inert.* The import writes 270
+     `InitialConditionsParameterOverrides` rows for the example and
+     `sticsficiniconverter` read the ModelsDictionary alone, so every one
+     was dead weight. It showed as a refusal, not a wrong number:
+     `banana` declares `stade0` `snu`, got the dictionary's `lev`, and
+     STICS stops on a crop planted at a stage that says bare soil.
+     `ParameterResolver` already had the level --
+     `prefetch_initial_conditions` is the same shape as the management one
+     `fictec` uses -- so only the asking was missing. Prefetched once per
+     chunk on both the standard and the successive path, so the parallel
+     path still makes no per-simulation query.
+  8. *The rows a `NO_POLICY` code points at.* A code needs its row, and
+     the writers join `CropManagement` to each policy table **and
+     inner-join its operations**: a management with no tillage matched
+     nothing and `sticsfictec1converter` raised `IndexError` on
+     `dataTill[0]`. The fixture has always carried both rows per family;
+     `repository.write` clears experiment inputs, so an import that did
+     not write them back left a database that could not be exported --
+     which is how importing into an already-imported database stopped
+     running. Their amounts are explicitly zero, `IrrigationAmount` being
+     NOT NULL.
+  9. *A one-layer soil's profile columns.* `param.sol`'s simple branch
+     reads `Soil.bd`, `Soil.Wfc` and `Soil.Wwp` rather than the layer's.
+     With one layer the profile *is* the layer, so they are written from
+     it; `solfraise` was dividing None by None. A deeper soil is
+     `detailed` and does not read them, so they stay empty rather than
+     claiming a profile value the soil does not have.
+  10. *A management that sows nothing had no dating origin.* 11 of the 49
+      managements are like that -- the bare-soil USM and the ten
+      Miscanthus years, a perennial already established and irrigated all
+      the same. MasterInput dates an operation from
+      `CropManagement.sowingdate`, which is null for them, and the first
+      tillage raised a `TypeError`. The import had already settled what to
+      count from and this is the other half of the sentence: the window's
+      own first day stands in, by `SimUnitList.StartDay`, and `iplt0`
+      still says 999.
+  11. *Two formatting losses.* A root density written to one decimal:
+      the vine's first horizon is 0.0044 roots per cm3, `.1f` made that
+      `0.0`, and STICS stopped with "the perennial plant must have roots"
+      -- the override was being applied and then rounded away. And an
+      empty `mod_rapport.sti`, which `remove_comma` indexed `cod[-1]` of:
+      a USM can legitimately reach no crop stage, as the example's
+      `BareSoil` does, and that cannot be allowed to end the run. It is
+      now reported and skipped, on both paths.
+
+  These left 45 of the 48 USMs of `example` running. What the last three
+  needed is below, and it was not what it looked like.
+
+- [x] **`iplt0` preceding the simulation window was a wrong diagnosis, and
+  the whole `example` runs.** `strawberry`, `vine` and `fescue` were being
+  refused with "correct this date and start again", and the note here said
+  the cause was an `iplt0` before `datedebut` -- 11 against 38, 1 against
+  213, 1 against 168. It was not. Simulating `strawberry` in JavaSTICS
+  settled it: JavaSTICS writes `iplt0` **11** as well, and runs. The
+  generated `fictec1.txt` differed from JavaSTICS' on two parameters out of
+  115, and swapping one at a time said which:
+
+  * `irecbutoir` 181 against JavaSTICS' 200 -- **not** the cause; the run
+    still failed with it corrected.
+  * a mineral nitrogen intervention of **0 kg on day 11** -- the whole
+    cause, and a regression from the `NO_POLICY` rows added just before.
+    `strawberry` applies no mineral nitrogen, so its
+    `InoFertiPolicyCode` is `'0'`; the zero operation row written for that
+    code joined through and became a fertilisation dated at the sowing,
+    which is before the window opens. STICS refused the *fertilisation*
+    date, not the sowing date.
+
+  The count column is the authority, so a policy declaring zero operations
+  now contributes no intervention: `NumInorganicFerti > 0` and
+  `NumOrganicFerti > 0` in the four queries that read them.
+  `IrrigationRepository` had excluded the `'0'` code all along, in both
+  `prefetch_managements` and `get_operations`, which is the precedent --
+  and the reason irrigation was never caught by this.
+
+  Two USMs were also being skipped before they reached the engine, for a
+  different reason, and both are arithmetic:
+
+  * **365 is not a year's length.** `end_day = last.end_day - 365` put
+    `DurumWheat`'s end on day 257 of 2001 where it is day 256, 2000 being
+    a leap year, and the weather-coverage check refused the USM because
+    its climate file ends exactly on day 256. `Usm.ends_at` now takes each
+    year's own length off in turn, and `crosses_the_year` compares against
+    the starting year's length rather than 365.
+  * **The end year was read off the second climate name.**
+    `DurumWheat_4years` names `statio5j.1992` and `statio5j.1996` and runs
+    270 to 577, which is day 211 of **1993**; `years[-1]` put it in 1996,
+    four years past where the window stops. `Usm.years` is now the range
+    the window actually covers.
+  * And `usms.xml` names two climate files however many years a window
+    spans, so `Usm.climate_files` fills the years between by the pattern
+    the named ones follow. 1993 -- the whole year that crop grew in -- was
+    going unread. A derived name that is not on disk is reported, not
+    refused; the coverage check at run time is what decides whether the
+    gap matters.
+
+  **All 48 USMs of `example` now import and run**: 48 selected, none
+  skipped, **no `stics_errors.log` entry at all**, 47 summary rows (the two
+  bare-soil USMs contribute none and the intercrop contributes two).
+  `strawberry` yields 9.608, `vine` 0.872, `fescue` 3.426.
+
+- [ ] Look at the other one-decimal formats of `sticsficiniconverter`.
+  `densinitial` was the only one this corpus truncated -- the check was
+  made over every `*_ini.xml` of `example` and nothing else is under
+  0.05 -- but `lai0`, `masec0`, `QNplante0`, `restemp0`, `maperenne0` and
+  `QNperenne0` are all written `.1f`, and a workspace with a small initial
+  biomass would lose it the same silent way.
+
+- [ ] Extend the `ListResidues` catalogue, or say why not. `SugarCane` and
+  `vine` name `coderes` 8 and 9, which no row translates, so the import
+  reports them and the writer leaves the residue out. The catalogue
+  carries STICS codes 1, 2, 3, 11, 12 and 13 only.
+
+- [ ] Give an intervention's own dictionary parameters somewhere to go.
+  `Crespc`, `Nminres`, `eaures`, `qres` and `coderes` are all declared as
+  `fictec1` Champs with no `ACMEinputField`, but they live in a `<ta>`
+  intervention row, and `DefaultPlan.block` reads only scalars -- rightly,
+  since an intervention is not a default. So a workspace whose `Nminres`
+  is not the dictionary's 0 cannot say so today. `OperationParameterOverrides`
+  exists and is keyed on `idOperation`, and the DSSAT X writer already
+  reads it; the STICS writer does not. That is the shape of the fix.
+
+- [ ] Write `climat.txt` CO2 with the precision the source carries. The
+  workspace's `408.72` comes out `408.7`. It is 0.005% and changes nothing
+  measurable, but it is a truncation in a column that is a forcing, not an
+  output, so a round-trip comparison can never reach zero on it.
+
 - [ ] Make explicit the invariant `defaults.py` relies on for a station
   override: it takes `Coordinates` row 0 as the owning point, which holds
   only because `_why_not_a_chain` refuses a succession whose seasons draw
