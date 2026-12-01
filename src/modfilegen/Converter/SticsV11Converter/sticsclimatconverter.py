@@ -27,6 +27,23 @@ def _forcing(value):
     return format(float(value), ".6g")
 
 
+def _column(values, width):
+    """One weather column, separated from the one before it whatever its width.
+
+    The layout was fixed-width and the separation accidental: with every
+    value written to one decimal nothing exceeded six characters, so
+    right-justifying to seven always left a space. Keeping the source's
+    precision broke that -- a PET of 3.65973 is seven characters, and
+    `15.8` `3.65973` came out as `15.83.65973`, which STICS reads as one
+    number and then refuses the file.
+
+    So the space is explicit and the padding is only alignment. A value
+    short enough still lands on exactly the same column as before, which
+    is why `climat.txt` is unchanged for a workspace whose values are.
+    """
+    return " " + values.str.rjust(width - 1)
+
+
 class SticsClimatConverter(Converter):
     def __init__(self):
         super().__init__()
@@ -106,14 +123,14 @@ class SticsClimatConverter(Converter):
             DA['Nmonth'].astype(str).str.rjust(3) +
             DA['NdayM'].astype(str).str.rjust(3) +
             DA['DOY'].astype(str).str.rjust(4) +
-            DA['tmin'].apply(_forcing).str.rjust(8) +
-            DA['tmax'].apply(_forcing).str.rjust(7) +
-            DA['srad'].apply(_forcing).str.rjust(7) +
-            DA['Etppm'].apply(_forcing).str.rjust(7) +
-            DA['rain'].apply(_forcing).str.rjust(7) +
-            DA['wind'].apply(_forcing).str.rjust(7) +
-            vapeurp_values.apply(_forcing).str.rjust(7) +
-            co2_values.apply(_forcing).str.rjust(7) + '\n'
+            _column(DA['tmin'].apply(_forcing), 8) +
+            _column(DA['tmax'].apply(_forcing), 7) +
+            _column(DA['srad'].apply(_forcing), 7) +
+            _column(DA['Etppm'].apply(_forcing), 7) +
+            _column(DA['rain'].apply(_forcing), 7) +
+            _column(DA['wind'].apply(_forcing), 7) +
+            _column(vapeurp_values.apply(_forcing), 7) +
+            _column(co2_values.apply(_forcing), 7) + '\n'
         )
         
         fileContent = ''.join(lines.tolist())        

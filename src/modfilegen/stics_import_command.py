@@ -37,7 +37,8 @@ from modfilegen.Importer.SticsImporter.mapping import (
     UsmSources, map_simulation)
 from modfilegen.Importer.SticsImporter.observations import read_observations
 from modfilegen.Importer.SticsImporter.plant import grown_cultivar
-from modfilegen.Importer.SticsImporter.plant_text import write_plant_text
+from modfilegen.Importer.SticsImporter.plant_text import (
+    missing_v11_parameters, refusal, write_plant_text)
 from modfilegen.Importer.SticsImporter.soil import find_soil
 from modfilegen.Importer.SticsImporter.station import read_station
 from modfilegen.Importer.SticsImporter.technical import read_technical
@@ -377,12 +378,40 @@ def perform(arguments, stream) -> int:
         # not importable into something runnable, and finding that out
         # after the commit would leave a database naming files that do not
         # exist.
-        if arguments.cultivars is not None and not refused:
+        if not refused:
             resolved = plant_files(
                 [usm for _, members, _ in work for usm in members],
                 plant_directories(workspace, arguments.plants),
             )
-            if arguments.dry_run:
+            # Every file checked before any is written, so a workspace
+            # that cannot be converted whole leaves no half-filled
+            # cultivars folder behind.
+            short = {
+                name: missing_v11_parameters(source)
+                for name, source in sorted(resolved.items())
+            }
+            short = {name: names for name, names in short.items() if names}
+            if arguments.cultivars is None:
+                print("  no --cultivars: ListCultOption.FicPlt names the"
+                      " text plant files and this import has not written"
+                      " them. Run again with --cultivars DIR, the folder"
+                      " `agriscale run --cultivars` then reads", file=stream)
+                if short:
+                    # Said now rather than on the next run: --cultivars
+                    # would refuse this workspace, and knowing why before
+                    # trying is the whole point of saying anything.
+                    one = len(short) == 1
+                    print(f"  {', '.join(sorted(short))}"
+                          f" {'is a v10 plant file' if one else 'are v10'
+                             ' plant files'} without the height formalism,"
+                          " so --cultivars would refuse this workspace;"
+                          " run agriscale stics-migrate first", file=stream)
+            elif short:
+                for name, names in sorted(short.items()):
+                    print(f"workspace not imported -- "
+                          f"{refusal(resolved[name], names)}", file=stream)
+                return 1
+            elif arguments.dry_run:
                 print(f"  {len(resolved)} plant file(s) to write into"
                       f" {arguments.cultivars} (dry run)", file=stream)
             else:
@@ -393,10 +422,6 @@ def perform(arguments, stream) -> int:
                 except (OSError, ValueError, ET.ParseError) as error:
                     print(f"workspace not imported -- {error}", file=stream)
                     return 1
-        elif arguments.cultivars is None and not refused:
-            print("  no --cultivars: ListCultOption.FicPlt names the text"
-                  " plant files, which this import has not written",
-                  file=stream)
         if not arguments.dry_run and not refused:
             try:
                 connection.execute('ATTACH DATABASE ? AS imported_dictionary', (str(dictionary_path),))

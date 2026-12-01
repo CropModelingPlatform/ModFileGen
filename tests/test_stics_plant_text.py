@@ -13,7 +13,9 @@ import pytest
 
 from modfilegen.Importer.SticsImporter.plant_text import (
     HEIGHT_FORMALISM,
+    missing_v11_parameters,
     plant_text,
+    refusal,
     text_file_name,
     write_plant_text,
 )
@@ -183,3 +185,43 @@ def test_it_reproduces_what_javastics_generates(crop, reference):
     javastics = (MIGRATED / reference).read_text(encoding="latin-1")
 
     assert _pairs(generated) == _pairs(javastics)
+
+
+# --- what a plant file lacks, asked without writing it --------------------
+
+def test_a_v11_file_lacks_nothing(tmp_path):
+    assert missing_v11_parameters(_v11(tmp_path)) == ()
+
+
+def test_a_v10_file_names_every_parameter_it_lacks(tmp_path):
+    """Asked separately from the writing so the import can say up front
+    that ``--cultivars`` will be refused. Finding it out on a second run is
+    what happened: importing without the option printed a note saying the
+    text files had not been written, and adding the option then refused the
+    whole workspace."""
+    start = V11.index('  <formalisme nom="Plant height computation">')
+    end = V11.index('  <tv ')
+    without = V11[:start] + V11[end:]
+
+    assert missing_v11_parameters(
+        _v11(tmp_path, without)) == HEIGHT_FORMALISM
+
+
+def test_something_unreadable_lacks_nothing_rather_than_raising(tmp_path):
+    """This is a question about the height formalism, not a validity check:
+    ``plant_text`` is where a file that is not a plant file is refused."""
+    broken = tmp_path / "broken_plt.xml"
+    broken.write_text("<fichierplt", encoding="utf-8")
+    other = tmp_path / "sols.xml"
+    other.write_text("<sols/>", encoding="utf-8")
+
+    assert missing_v11_parameters(broken) == ()
+    assert missing_v11_parameters(other) == ()
+    assert missing_v11_parameters(tmp_path / "absent_plt.xml") == ()
+
+
+def test_the_refusal_says_which_command_supplies_what_is_missing(tmp_path):
+    message = refusal("cowpea_plt.xml", ("haut_dev_x0", "haut_dev_k"))
+
+    assert "haut_dev_x0, haut_dev_k" in message
+    assert "stics-migrate" in message

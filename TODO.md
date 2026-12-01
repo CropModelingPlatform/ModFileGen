@@ -1870,6 +1870,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Make STICS filename-case tests portable: verify native file identity
+  on case-insensitive volumes and exercise ambiguous-name fallback only
+  when the test filesystem supports two distinct case variants.
+
 - [x] Store the STICS variety position (1-based technical-file variete)
   in ListCultivars.idcultivarStics, keeping the variety name in CodCultivar;
   verify the imported index against source technical and plant files.

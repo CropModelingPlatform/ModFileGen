@@ -30,7 +30,14 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 import xml.etree.ElementTree as ET
 
-__all__ = ["HEIGHT_FORMALISM", "plant_text", "text_file_name", "write_plant_text"]
+__all__ = [
+    "HEIGHT_FORMALISM",
+    "missing_v11_parameters",
+    "plant_text",
+    "refusal",
+    "text_file_name",
+    "write_plant_text",
+]
 
 #: The v11 height formalism, which a v10 plant file does not carry and no
 #: dictionary table can supply. Its presence is how a file is told to be
@@ -98,6 +105,39 @@ def _varieties(root: ET.Element) -> List[Tuple[str, List[Tuple[str, str]]]]:
     return varieties
 
 
+def missing_v11_parameters(path) -> Tuple[str, ...]:
+    """The height-formalism parameters a plant file lacks, if any.
+
+    Asked separately from :func:`plant_text` so the import can say up
+    front that ``--cultivars`` will be refused, instead of letting it be
+    found out on a second run -- which is what happened: importing
+    ``Complex_formalisms_Antoine`` without the option printed a note
+    saying the text files had not been written, and adding the option
+    then refused the whole workspace, its plant files being v10.
+
+    A file that cannot be read or is not a plant file returns nothing,
+    because this is a question about the height formalism and not a
+    validity check; :func:`plant_text` is where those are refused.
+    """
+    try:
+        root = ET.parse(Path(path)).getroot()
+    except (OSError, ET.ParseError):
+        return ()
+    if root.tag != "fichierplt":
+        return ()
+    names = {name for name, _ in _species(root)}
+    return tuple(name for name in HEIGHT_FORMALISM if name not in names)
+
+
+def refusal(path, missing) -> str:
+    """Why a plant file short of the height formalism cannot be written."""
+    return (
+        f"{path}: a v11 plant file is needed and this one has no"
+        f" {', '.join(missing)}. Convert the workspace first with"
+        " agriscale stics-migrate, which adds the height formalism"
+    )
+
+
 def plant_text(path) -> str:
     """One ``*_plt.xml`` as the text of a STICS plant file.
 
@@ -109,21 +149,15 @@ def plant_text(path) -> str:
     root = ET.parse(source).getroot()
     if root.tag != "fichierplt":
         raise ValueError(f"{source}: not a plant file; its root is {root.tag!r}")
-    species = _species(root)
-    names = {name for name, _ in species}
-    missing = [name for name in HEIGHT_FORMALISM if name not in names]
+    missing = missing_v11_parameters(source)
     if missing:
-        raise ValueError(
-            f"{source}: a v11 plant file is needed and this one has no"
-            f" {', '.join(missing)}. Convert the workspace first with"
-            " agriscale stics-migrate, which adds the height formalism"
-        )
+        raise ValueError(refusal(source, missing))
     varieties = _varieties(root)
     if not varieties:
         raise ValueError(
             f"{source}: no <variete>, so no technical file could name one")
     lines: List[str] = []
-    for name, value in species:
+    for name, value in _species(root):
         lines += [name, value]
     for name, values in varieties:
         lines += ["codevar", name]

@@ -934,8 +934,13 @@ def test_a_name_differing_only_in_case_is_still_found(tmp_path):
     (tmp_path / "Cowpea_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
     workspace = _workspace(tmp_path)
 
-    assert workspace.path("cowpea_tec.xml").is_file()
-    assert workspace.path("cowpea_tec.xml").name == "Cowpea_tec.xml"
+    requested = tmp_path / "cowpea_tec.xml"
+    resolved = workspace.path("cowpea_tec.xml")
+    assert resolved.is_file()
+    assert resolved.samefile(tmp_path / "Cowpea_tec.xml")
+    # Native resolution wins on case-insensitive volumes; fallback returns
+    # the directory entry's spelling only when the requested path is absent.
+    assert resolved.name == (requested.name if requested.exists() else "Cowpea_tec.xml")
 
 
 def test_two_files_differing_only_in_case_are_not_guessed_between(tmp_path):
@@ -943,6 +948,12 @@ def test_two_files_differing_only_in_case_are_not_guessed_between(tmp_path):
     reason to prefer either: the name is reported as missing instead."""
     (tmp_path / "COWPEA_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
     (tmp_path / "Cowpea_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    # Probe the actual test directory, not the OS: macOS volumes and
+    # Windows directories may be configured with either case behavior.
+    matches = [p for p in tmp_path.iterdir()
+               if p.name.casefold() == "cowpea_tec.xml"]
+    if len(matches) != 2:
+        pytest.skip("this filesystem cannot hold two names differing only in case")
     workspace = _workspace(tmp_path)
 
     resolved = workspace.path("cowpea_tec.xml")

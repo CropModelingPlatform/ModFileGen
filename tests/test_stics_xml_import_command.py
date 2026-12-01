@@ -961,3 +961,78 @@ def test_a_ratio_nobody_entered_does_not_become_the_dictionary_baseline(
         " AND Champ = 'CsurNsol'")[0]["imported"]
 
     assert baseline is not None and float(baseline) > 0, baseline
+
+
+# --- what the import says about the plant files it has not written --------
+
+V10_SOURCE = Path("/mnt/d/atelier/Complex_formalisms_Antoine")
+needs_v10 = pytest.mark.skipif(
+    not (V10_SOURCE / "usms.xml").is_file(),
+    reason="no v10 STICS workspace on this machine",
+)
+
+
+def _invoke(workspace, database, dictionary, *extra):
+    return cli.main([
+        "import", str(workspace), "--model", "stics",
+        "--master-input", str(database),
+        "--models-dictionary", str(dictionary), *map(str, extra),
+    ])
+
+
+@needs_example
+def test_without_cultivars_it_says_what_to_do_about_it(
+    run, masterinput_copy, capsys
+):
+    """The note used to name what was missing and not how to get it. The
+    database is complete and the files it names are not there, so the one
+    thing worth saying is the option that writes them."""
+    assert run(masterinput_copy, "--usm", "maize") == 0
+
+    said = capsys.readouterr().out
+    assert "no --cultivars" in said
+    assert "--cultivars DIR" in said
+    assert "agriscale run --cultivars" in said
+
+
+@needs_v10
+def test_a_v10_workspace_is_warned_about_before_the_option_is_tried(
+    modelsdictionary_db, masterinput_copy, tmp_path, capsys
+):
+    """Saying it now rather than on the next run.
+
+    Importing ``Complex_formalisms_Antoine`` without ``--cultivars``
+    printed a note saying the text files had not been written; adding the
+    option then refused the whole workspace, its plant files being v10 and
+    six parameters short of the height formalism. Knowing that before
+    trying is the whole point of saying anything.
+    """
+    dictionary = Path(
+        shutil.copy2(modelsdictionary_db, tmp_path / "ModelsDictionary.db"))
+
+    assert _invoke(V10_SOURCE, masterinput_copy, dictionary, "--replace") == 0
+
+    said = capsys.readouterr().out
+    assert "v10 plant file" in said
+    assert "--cultivars would refuse this workspace" in said
+    assert "stics-migrate" in said
+
+
+@needs_v10
+def test_a_v10_workspace_names_every_file_it_would_refuse(
+    modelsdictionary_db, masterinput_copy, tmp_path, capsys
+):
+    """Checked whole before anything is written, so a workspace that cannot
+    be converted leaves no half-filled cultivars folder behind -- and the
+    report names every file, not just the first one to fail."""
+    dictionary = Path(
+        shutil.copy2(modelsdictionary_db, tmp_path / "ModelsDictionary.db"))
+    cultivars = tmp_path / "cultivars"
+
+    assert _invoke(V10_SOURCE, masterinput_copy, dictionary,
+                   "--cultivars", cultivars, "--replace") == 1
+
+    said = capsys.readouterr().out
+    assert said.count("workspace not imported") == 2
+    assert "cowpea_plt.xml" in said and "sorghum_plt.xml" in said
+    assert not cultivars.exists(), "nothing written where nothing can be"
