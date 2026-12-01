@@ -1827,6 +1827,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Configure legacy DSSAT releases in integration CI with
+  `CMAKE_POLICY_VERSION_MINIMUM=3.5` so CMake 4 does not reject their
+  historical minimum policy version before the Fortran build.
+
 - [x] **DSSAT is built and run in CI, on both versions, from the release
   zips.** `TODO.md` said no engine can be fetched unattended because all
   three are behind a free registration. True of the installers, not of

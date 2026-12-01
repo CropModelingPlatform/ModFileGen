@@ -100,6 +100,7 @@ jobs:
             source_dir="$(find "$work" -maxdepth 1 -mindepth 1 -type d | head -1)"
             cmake -S "$source_dir" -B "${work}/build" \
               -DCMAKE_INSTALL_PREFIX="${DSSAT_ROOT}/${major}" \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
               -DCMAKE_BUILD_TYPE=Release
             cmake --build "${work}/build" --target install --config Release \
               --parallel
