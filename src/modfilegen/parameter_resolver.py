@@ -223,6 +223,18 @@ class ParameterResolver:
         )
         return None if definition is None else definition.default_value
 
+    def convert_parameter_value(self, model, target_table, parameter, raw_value):
+        """Convert a source value using the same definition as export defaults.
+
+        Missing definitions are errors rather than untyped override values.
+        """
+        model_key = self._normalize(model)
+        table_key = self._normalize(target_table)
+        self._load_definitions(model_key, {table_key})
+        definition = self._definition_of(
+            model_key, table_key, self._normalize(parameter), target_table, parameter)
+        return self._convert_value(raw_value, definition)
+
     def declares(self, model: str, target_table: str, parameter: str) -> bool:
         """Whether the ModelsDictionary declares this Champ of this table.
 
