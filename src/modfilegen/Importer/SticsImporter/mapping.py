@@ -34,9 +34,11 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from modfilegen.Importer.changeset import ChangeSet, ChangeSetBuilder
 from modfilegen.Importer.SticsImporter import identity
+from modfilegen.Importer.SticsImporter.catalogues import Catalogues
 from modfilegen.Importer.SticsImporter.climate import ClimateSeries
 from modfilegen.Importer.SticsImporter.initial import SticsInitialConditions
 from modfilegen.Importer.SticsImporter.observations import Observations
+from modfilegen.Importer.SticsImporter.plant_text import text_file_name
 from modfilegen.Importer.SticsImporter.soil import SticsSoil
 from modfilegen.Importer.SticsImporter.station import SticsStation
 from modfilegen.Importer.SticsImporter.technical import SticsTechnical
@@ -71,13 +73,26 @@ OPERATION_TABLES = {
     ),
 }
 
-#: The column of a family's intervention row that carries its amount, and
-#: the MasterInput column it becomes.
+#: The column of a family's intervention row that carries its amount, the
+#: MasterInput column it becomes, and the conversion between them.
+#:
+#: Settled by reading the writer, not the STICS documentation: whatever
+#: ``sticsfictec1converter`` does on the way out is what has to be undone
+#: on the way in, or a value comes back as something else.
 AMOUNTS = {
-    "irrigation": (("amount", "IrrigationAmount"),),
-    "fertilisation": (("absolute_value/%", "N"),),
-    "residues": (("qres", "Qmanure"), ("CsurNres", "CNferti")),
-    "tillage": (("profres", "DepthResUp"), ("proftrav", "DepthResLow")),
+    "irrigation": (("amount", "IrrigationAmount", None),),
+    "fertilisation": (("absolute_value/%", "N", None),),
+    "residues": (
+        # ``qres`` is a dry mass in t/ha and ``Qmanure`` is the same mass
+        # in kg/ha: the writer emits ``Qmanure / 1000``. Stored straight
+        # across, 1.5 t came back as 0.001 -- and the fixture settles it
+        # the same way, carrying 1500.0 for 1.5 t.
+        ("qres", "Qmanure", lambda value: value * 1000.0),
+        ("CsurNres", "CNferti", None),
+    ),
+    "tillage": (
+        ("profres", "DepthResUp", None), ("proftrav", "DepthResLow", None),
+    ),
 }
 
 #: What ``CropManagement`` names each family's policy.
@@ -166,6 +181,8 @@ def map_usm(sources: UsmSources, workspace_name: str) -> ChangeSet:
 def map_simulation(
     seasons: Sequence[UsmSources], workspace_name: str,
     management_name: Optional[str] = None,
+    catalogues: Optional[Catalogues] = None,
+    notes: Optional[List[str]] = None,
 ) -> ChangeSet:
     """Map one simulation, of one season or of several in succession.
 
@@ -177,9 +194,20 @@ def map_simulation(
     order given, and one ``SimUnitList`` row spanning from the first's
     start to the last's end. ``SeasonYearOffset`` counts from the first
     season's climate year, which is what the successive converter reads.
+
+    ``catalogues`` carries the target database's ``RunoffTypes`` and
+    ``ListResidues``, which are the only way two of the values a
+    workspace holds can be named at all; without them those two columns
+    come out null and the export loses the row rather than defaulting.
+    Anything substituted or kept in part is appended to ``notes``, so it
+    reaches the report instead of the silence it used to.
     """
     if not seasons:
         raise ValueError("a simulation needs at least one USM")
+    if catalogues is None:
+        catalogues = Catalogues()
+    if notes is None:
+        notes = []
     check_chain(seasons)
     first = seasons[0]
     usm = first.usm
@@ -188,6 +216,36 @@ def map_simulation(
         experiment=management_name or usm.name)
     management_id = identity.management(management_name or usm.name)
     start_year = usm.years[0]
+
+    # --- "no policy of this family", which has to exist to be pointed at --
+    #
+    # ``NO_POLICY`` is a code, and a code needs its rows: the writers join
+    # ``CropManagement`` to each policy table **and inner-join its
+    # operations**, so a management with no tillage matched nothing at all
+    # and ``sticsfictec1converter`` raised ``IndexError`` on
+    # ``dataTill[0]``. The fixture has always carried both rows per family
+    # -- a policy of zero operations and a zero operation pointing at it.
+    # ``repository.write`` clears experiment inputs, so an import that does
+    # not write them back leaves a database that cannot be exported, which
+    # is how importing into an already-imported database stopped running.
+    for family in OPERATION_TABLES:
+        (policy_table, operation_table, policy_key, operation_key,
+         count_column, number_column, date_column, _) = OPERATION_TABLES[family]
+        builder.add_row(policy_table, {
+            policy_key: NO_POLICY, count_column: 0,
+        }, key=(policy_key,))
+        zero = {
+            operation_key: NO_POLICY, policy_key: NO_POLICY,
+            number_column: 0, date_column: 0,
+        }
+        # Its amounts explicitly at zero rather than left null:
+        # ``IrrigationFOperations.IrrigationAmount`` is NOT NULL, and the
+        # fixture's own zero rows carry a zero in every amount column.
+        for _, target, _ in AMOUNTS.get(family, ()):
+            zero[target] = 0
+        if family == "residues":
+            zero["TypeResidues"] = NO_POLICY
+        builder.add_row(operation_table, zero, key=(operation_key,))
 
     # --- the station and its weather, both shared -------------------------
     point_id = identity.point(sources.climates[0].station) if sources.climates \
@@ -223,11 +281,45 @@ def map_simulation(
 
     # --- the soil, shared -------------------------------------------------
     soil_id = identity.soil(sources.soil.name)
+    # ``ruisolnu`` has no column: it is a class of the ``RunoffTypes``
+    # catalogue, which ``param.sol`` reaches through ``Soil.RunoffType``
+    # and formats unconditionally, so a null here is not a default but a
+    # crash on the first USM.
+    runoff, substituted = catalogues.runoff_type(
+        sources.soil.runoff_coefficient)
+    if substituted:
+        notes.append(f"{sources.soil.name}: {substituted}")
+    uneven = sources.soil.uneven_coarse_fragments
+    if uneven is not None:
+        # Kept in part, like a profile of root densities: the writer has
+        # one ``Soil.cf`` for all five layer lines, so the first layer
+        # stands for the profile and the loss is named here.
+        notes.append(
+            f"{sources.soil.name}: cailloux differs by layer"
+            f" ({' '.join(f'{one:g}' for one in uneven)});"
+            f" keeping the first for the profile"
+        )
+    single = sources.soil.layers[0] if len(sources.soil.layers) == 1 else None
     builder.add_row("Soil", {
         "IdSoil": soil_id,
         "SoilOption": "detailed" if len(sources.soil.layers) > 1 else "simple",
         "SoilTotalDepth": sources.soil.total_depth,
         "OrganicC": sources.soil.organic_carbon,
+        "RunoffType": runoff,
+        "cf": sources.soil.coarse_fragments,
+        # A one-layer soil is written as ``simple``, and ``param.sol``'s
+        # simple branch reads the water contents and the bulk density off
+        # ``Soil`` rather than off ``SoilLayers``. With one layer the
+        # profile *is* the layer, so there is nothing to choose; left
+        # unwritten they were nulls, and ``solfraise`` divided None by
+        # None. A deeper soil is ``detailed`` and these are not read, so
+        # they stay empty rather than claiming a profile value the soil
+        # does not have.
+        **({} if single is None else {
+            "bd": single.bulk_density,
+            "Wfc": single.field_capacity,
+            "Wwp": single.wilting_point,
+        }),
         **sources.soil.measured,
     }, key=("IdSoil",))
     for layer in sources.soil.layers:
@@ -298,7 +390,12 @@ def map_simulation(
           }, key=("IdCultivar",))
           builder.add_row("ListCultOption", {
               "CodePSpecies": cultivar_id,
-              "FicPlt": plant.plant_file,
+              # The text form's name, not the XML's. The writer copies
+              # this file verbatim into ``ficplt1.txt`` and the engine
+              # reads the STICS text format, so naming the XML made every
+              # run die on its first USM. ``--cultivars`` is what writes
+              # the file itself; see ``plant_text``.
+              "FicPlt": text_file_name(plant.plant_file),
           }, key=("CodePSpecies",))
 
           # What an operation's offset counts from. The sowing where
@@ -339,8 +436,13 @@ def map_simulation(
                       # tillage before the crop goes in.
                       date_column: one.day - reference,
                   }
-                  for source_column, target in AMOUNTS.get(family, ()):
-                      row[target] = one.number(source_column)
+                  for source_column, target, convert in AMOUNTS.get(family, ()):
+                      value = one.number(source_column)
+                      row[target] = (
+                          value if value is None or convert is None
+                          else convert(value))
+                  if family == "residues":
+                      row.update(_residue(one, catalogues, usm.name, notes))
                   builder.add_row(operation_table, row, key=(operation_key,))
 
           builder.add_row("CropManagement", {
@@ -364,9 +466,12 @@ def map_simulation(
 
     # --- the simulation, spanning every season ----------------------------
     last = seasons[-1].usm
-    end_year = last.years[-1]
-    end_day = last.end_day - 365 if last.crosses_the_year and end_year != last.years[0] \
-        else last.end_day
+    # The year and day the window really ends on, each year's own length
+    # taken off in turn. Subtracting a literal 365 put DurumWheat's end on
+    # day 257 of 2001 where it is day 256, 2000 being a leap year, and the
+    # weather-coverage check then refused the USM for want of a day its
+    # climate file did have.
+    end_year, end_day = last.ends_at
     simulation_name = management_name or seasons[0].usm.name
     builder.add_row("SimUnitList", {
         "idsim": identity.simulation(simulation_name, start_year),
@@ -418,6 +523,40 @@ def map_simulation(
                         "LayerIndex", "obs_date"))
 
     return builder.build()
+
+
+def _residue(intervention, catalogues: Catalogues, usm_name: str,
+             notes: List[str]) -> Dict[str, object]:
+    """The two residue columns no straight copy can fill.
+
+    ``coderes`` is a row of ``ListResidues`` and not a number: the writer
+    joins on ``OrganicFOperations.TypeResidues`` to get the STICS code
+    back, and the join is an inner one, so a null did not default -- it
+    dropped the whole residue block to ``nbjres 0`` and a manure
+    application disappeared from the technical file in silence.
+
+    ``Crespc`` has no column either, and cannot get one here: the writer
+    derives it as ``100 * CNferti * NFerti``, the percentage convention
+    the DSSAT import documents for ``NFerti``, so the carbon content is
+    stored as the fraction of dry matter that reproduces it. ``Nminres``
+    is a different quantity -- the mineral share of the residue, not its
+    nitrogen content -- and stays a dictionary parameter.
+    """
+    values: Dict[str, object] = {}
+    coderes = intervention.values.get("coderes")
+    kind = catalogues.residue(coderes)
+    if kind is None and coderes is not None and str(coderes).strip():
+        notes.append(
+            f"{usm_name}: coderes {str(coderes).strip()} is in no"
+            " ListResidues row, so this residue cannot be named and the"
+            " writer will leave it out"
+        )
+    values["TypeResidues"] = kind
+    carbon = intervention.number("Crespc")
+    ratio = intervention.number("CsurNres")
+    if carbon is not None and ratio:
+        values["NFerti"] = carbon / (100.0 * ratio)
+    return values
 
 
 def _mean(layers: Sequence, attribute: str) -> Optional[float]:

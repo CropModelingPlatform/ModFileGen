@@ -6,12 +6,21 @@ station rather than the weather -- where it is, how high the instruments
 are, which PET formula to use -- so it maps onto ``Coordinates`` and onto
 the point overrides of a station, not onto ``RAclimateD``.
 
-Only ``latitude`` has a column of its own. The rest -- ``zr`` the wind
-measurement height, ``patm``, ``aclim``, ``albveg``, the Angström
-coefficients -- are model parameters the writer takes from the
+``latitude`` and ``altisimul`` have columns of their own --
+``Coordinates.latitudeDD`` and ``Coordinates.altitude``, which is what
+the dictionary's ``ACMEinputField`` declares them to be. The rest --
+``zr`` the wind measurement height, ``patm``, ``aclim``, ``albveg``, the
+Angström coefficients -- are model parameters the writer takes from the
 ModelsDictionary, so they come back as overrides of the point and not as
 measurements of it. That is the same division the soil reader makes, and
 the same one the DSSAT import makes for ``WNDHT`` and ``REFHT``.
+
+``altisimul`` is **not** ``altistation``. The station file carries both:
+where the instruments are, and the altitude to simulate at. Only the
+second has a column, and leaving it null wrote ``-99`` into
+``station.txt`` -- silently, and with ``codaltitude`` at 2 in the station
+this was found on, so the altitude correction of temperature was live and
+the whole simulation shifted. ``altistation`` stays a point override.
 """
 from __future__ import annotations
 
@@ -27,6 +36,7 @@ __all__ = ["MEASURED", "SticsStation", "read_station"]
 #: column each one is.
 MEASURED: Dict[str, str] = {
     "latitude": "latitudeDD",
+    "altisimul": "altitude",
 }
 
 
@@ -45,6 +55,11 @@ class SticsStation:
     @property
     def latitude(self) -> Optional[float]:
         return self.measured.get("latitudeDD")
+
+    @property
+    def altitude(self) -> Optional[float]:
+        """``altisimul``: the altitude to simulate at, not the station's."""
+        return self.measured.get("altitude")
 
 
 def read_station(path) -> SticsStation:

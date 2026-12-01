@@ -2,7 +2,7 @@
 # Regenerate with modfilegen.selftest.write_reference after a
 # documented fixture migration.
 154d05018f3936be1bb4cc6ed554ec0d07f930c3da8ee50e99a61ce8f61f5f81  celsius_v32_template
-8ebb6757d1eca0e0e9d9ffc64c0f7a1ff14cf2fe0aa7c64ba3007af02bcf3bfe  masterinput
+2858dc34cd6709c5c28cc3e72106482210c7af06d21ddb5b161258a39c3bf35d  masterinput
 44b8ee0ba4207e437f7ce078311527899c6e2b27f45bf0255faa80bc9ca329a5  modelsdictionary
 
 # Per table, so that a mismatch can name where it is:
@@ -63,5 +63,6 @@ a9c1fa458dd02479d5cbc1c7fa6acca4d46c27e7831fde142c70be5d75774dea  masterinput/So
 afcc52fc85052c6a967ad02e3dd4f87be77fcbecc3081470bedecf012ac05693  masterinput/SoilTillPolicy  1
 d304a56da9537052e15aab9e13ed56e004349a7ff3fe7c0989d0ef81caaa55ca  masterinput/SoilTillageOperations  1
 9e3e2f519b26c7cffe75cdf2395296e1963c8411a50a91f3543c5cdd20278eca  masterinput/SoilTypes  16
+60247fe61eb73025687cd71f556dfe314b804d2737cffacda5bdd8f83613e373  masterinput/SummaryOutput  0
 48113ea3c64fd9819eac7c492ba1983c809570391a17dc882ef317838b268f22  masterinput/dailyobs  0
 bcfb96c4590db3a1f1bb22d2aea0ac1dc2c310a243c4da291e67b1c174774d0e  modelsdictionary/Variables  3069

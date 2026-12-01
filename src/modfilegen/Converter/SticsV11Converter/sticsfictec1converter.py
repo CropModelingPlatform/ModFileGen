@@ -73,6 +73,89 @@ def _irecbutoir(simulation_end_day):
     return simulation_end_day
 
 
+#: What ``iplt0`` says where there is no sowing. STICS' own convention,
+#: and what the import reads back as "this management sows nothing".
+NO_SOWING = 999
+
+
+def _dating_origin(frame):
+    """``frame`` with its operations' dating origin in ``sowingdate``.
+
+    MasterInput dates an operation as an offset, and the column it counts
+    from is ``CropManagement.sowingdate`` -- which is null for a
+    management that sows nothing. 11 of the 49 managements of JavaSTICS'
+    ``example`` are like that: the bare-soil USM and the ten Miscanthus
+    years, a perennial already established and irrigated all the same.
+    Their operations dated from nothing and `_stics_date` raised a
+    ``TypeError`` on the first tillage, taking the run with it.
+
+    The import already settled what to count from, and this is the other
+    half of the same sentence: ``reference = sowing if sowing is not None
+    else usm.start_day`` in ``Importer/SticsImporter/mapping.py``. So the
+    window's own first day stands in, and ``iplt0`` still says 999 --
+    :func:`_sows` is what the writer asks about that, because once this
+    has run the two cases look alike.
+    """
+    if "StartDay" not in frame.columns:
+        return frame
+    frame = frame.copy()
+    # Through to_numeric on both sides: a column holding a null is object
+    # dtype, and filling one of those raises pandas' downcasting warning
+    # on every USM.
+    frame["sowingdate"] = pd.to_numeric(
+        frame["sowingdate"], errors="coerce").fillna(
+            pd.to_numeric(frame["StartDay"], errors="coerce"))
+    return frame
+
+
+def _sows(row):
+    """Whether this management sows at all, before the origin stood in."""
+    value = row.get("sowingdate")
+    return value is not None and value == value
+
+
+def _residue_amount(operation, definitions, converter):
+    """``qres Crespc CsurNres Nminres eaures`` for one residue application.
+
+    Four quantities out of three columns, which is why this is a function
+    and not four format calls:
+
+    * ``qres`` is a dry mass in t/ha and ``Qmanure`` the same in kg/ha.
+    * ``CsurNres`` is ``CNferti`` straight across.
+    * ``Crespc`` is the carbon content as a **percentage** of dry matter
+      and ``NFerti`` the nitrogen content as a **fraction** of it -- the
+      convention ``Importer/DssatImporter/mapping.py`` documents and the
+      fixture carries at 0.011 -- so the two differ by a hundred. That
+      hundred was missing, and 1.1% N at a C:N of 30 wrote a carbon
+      content of 0.33 where STICS wants 33.
+    * ``Nminres`` is the mineral share of the residue and **not** its
+      nitrogen content. It was written out of ``NFerti`` as well, which
+      reported a residue as already mineralised; it has no column and
+      stays a dictionary parameter, as does ``eaures``.
+
+    A column a workspace never filled falls back on the dictionary rather
+    than raising: a residue stated without its carbon content is a thinner
+    record, not a broken one, and refusing would cost the whole run.
+    """
+    def number(column):
+        value = operation.get(column)
+        return None if value is None or value != value else float(value)
+
+    mass, ratio, nitrogen = (
+        number("Qmanure"), number("CNferti"), number("NFerti"))
+    fields = [
+        converter.FormatSticsRawData(definitions, "qres") if mass is None
+        else str(mass / 1000),
+        converter.FormatSticsRawData(definitions, "Crespc")
+        if ratio is None or nitrogen is None else str(100 * ratio * nitrogen),
+        converter.FormatSticsRawData(definitions, "CsurNres")
+        if ratio is None else str(ratio),
+        converter.FormatSticsRawData(definitions, "Nminres"),
+        converter.FormatSticsRawData(definitions, "eaures"),
+    ]
+    return " ".join(fields)
+
+
 class SticsFictec1Converter(Converter):
     def __init__(self):
         super().__init__()
@@ -87,7 +170,7 @@ class SticsFictec1Converter(Converter):
         fileContent = ""
         ST = path_parts(directory_path)
              
-        fetchAllQuery = """SELECT SimUnitList.idsim, SimUnitList.idMangt, SimUnitList.StartYear, SimUnitList.EndYear, SimUnitList.EndDay, Soil.SoilTotalDepth, ListCultivars.idcultivarStics, CropManagement.*
+        fetchAllQuery = """SELECT SimUnitList.idsim, SimUnitList.idMangt, SimUnitList.StartYear, SimUnitList.StartDay, SimUnitList.EndYear, SimUnitList.EndDay, Soil.SoilTotalDepth, ListCultivars.idcultivarStics, CropManagement.*
         FROM Soil INNER JOIN (ListCultivars INNER JOIN (CropManagement INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt)
         ON ListCultivars.IdCultivar = CropManagement.Idcultivar) ON Lower(Soil.IdSoil) = Lower(SimUnitList.idsoil)  where idSim= '%s'"""%(ST[-3])
         season_filter = "" if season_order is None else " AND CropManagement.SeasonOrder = %d" % int(season_order)
@@ -111,6 +194,8 @@ class SticsFictec1Converter(Converter):
             date_offset = _season_year_offset_days(DA.iloc[0]["StartYear"], season_year_offset)
         if date_offset:
             DA["sowingdate"] = DA["sowingdate"] + int(date_offset)
+        sows = [_sows(one) for one in DA.to_dict(orient='records')]
+        DA = _dating_origin(DA)
         rows = DA.to_dict(orient='records')
         rw = rows[0]
 
@@ -126,14 +211,16 @@ class SticsFictec1Converter(Converter):
             parameter_resolver, rw, "fictec1"
         )
 
-        fetchallquery2 = """SELECT SimUnitList.idsim, CropManagement.sowingdate, OrganicFOperations.Dferti, OrganicFOperations.OFNumber, OrganicFOperations.CNferti, 
+        fetchallquery2 = """SELECT SimUnitList.idsim, CropManagement.sowingdate, SimUnitList.StartDay, OrganicFOperations.Dferti, OrganicFOperations.OFNumber, OrganicFOperations.CNferti, 
                 OrganicFOperations.NFerti, OrganicFOperations.Qmanure, OrganicFOperations.TypeResidues, ListResidues.idresidueStics, CropManagement.SoilTillPolicyCode 
                 FROM ListResidues INNER JOIN ((OrganicFertilizationPolicy INNER JOIN (CropManagement INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt) 
                 ON OrganicFertilizationPolicy.OFertiPolicyCode = CropManagement.OFertiPolicyCode) INNER JOIN OrganicFOperations ON OrganicFertilizationPolicy.OFertiPolicyCode
-                = OrganicFOperations.OFertiPolicyCode) ON ListResidues.TypeResidues = OrganicFOperations.TypeResidues where idSim='%s' and CropManagement.PlantOrder=1"""%(ST[-3])
+                = OrganicFOperations.OFertiPolicyCode) ON ListResidues.TypeResidues = OrganicFOperations.TypeResidues where idSim='%s' and CropManagement.PlantOrder=1
+                and OrganicFertilizationPolicy.NumOrganicFerti > 0"""%(ST[-3])
         fetchallquery2 += season_filter + " Order by OFNumber;"
 
-        DS2 = pd.read_sql_query(fetchallquery2, master_input_connection)   
+        DS2 = _dating_origin(
+            pd.read_sql_query(fetchallquery2, master_input_connection))
         if date_offset and not DS2.empty:
             DS2["sowingdate"] = DS2["sowingdate"] + int(date_offset)
         rows2 = DS2.to_dict(orient='records')
@@ -150,11 +237,7 @@ class SticsFictec1Converter(Converter):
                     fileContent += "julres coderes qres Crespc CsurNres Nminres eaures" + "\n"
                     fileContent += str(_stics_date(rows2[i]["sowingdate"], rows2[i]["Dferti"])) + " "
                     fileContent += str(rows2[i]["idresidueStics"]) + " "
-                    fileContent += str(int(rows2[i]["Qmanure"])/1000) + " "
-                    fileContent += str(rows2[i]["CNferti"] * rows2[i]["NFerti"]) + " "
-                    fileContent += str(rows2[i]["CNferti"]) + " "
-                    fileContent += str(rows2[i]["NFerti"]) + " "
-                    fileContent += self.FormatSticsRawData(DT, "eaures") + "\n"
+                    fileContent += _residue_amount(rows2[i], DT, self) + "\n"
         fileContent += self.format_item(DT, "code_auto_profres")
         fileContent += self.format_item(DT, "resk")
         fileContent += self.format_item(DT, "resz")
@@ -168,7 +251,8 @@ class SticsFictec1Converter(Converter):
                 fileContent += format(dataTill[i]["DepthResLow"], ".0f") + "\n"
 
         fileContent += "iplt0\n"
-        fileContent += str(_stics_date(rw["sowingdate"])) + "\n"
+        fileContent += str(_stics_date(rw["sowingdate"])
+                           if sows[0] else NO_SOWING) + "\n"
         fileContent += self.format_item( DT, "profsem")
         fileContent += "densitesem\n"
         fileContent += str(format(rw["sdens"], ".2f"))+ "\n"
@@ -245,13 +329,15 @@ class SticsFictec1Converter(Converter):
         fileContent += self.format_item(DT, "codefracappN")
         fileContent += self.format_item(DT, "Qtot_N")
 
-        fetchallquery3 = """Select SimUnitList.idsim, InorganicFOperations.N, CropManagement.sowingdate, InorganicFOperations.Dferti, InorganicFertilizationPolicy.NumInorganicFerti
+        fetchallquery3 = """Select SimUnitList.idsim, InorganicFOperations.N, CropManagement.sowingdate, SimUnitList.StartDay, InorganicFOperations.Dferti, InorganicFertilizationPolicy.NumInorganicFerti
             FROM(InorganicFertilizationPolicy INNER JOIN InorganicFOperations On InorganicFertilizationPolicy.InorgFertiPolicyCode = InorganicFOperations.InorgFertiPolicyCode)
             INNER JOIN (CropManagement INNER JOIN SimUnitList On CropManagement.idMangt = SimUnitList.idMangt) On InorganicFertilizationPolicy.InorgFertiPolicyCode =
-            CropManagement.InoFertiPolicyCode where idSim='%s' and CropManagement.PlantOrder = 1"""%(ST[-3])
+            CropManagement.InoFertiPolicyCode where idSim='%s' and CropManagement.PlantOrder = 1
+            and InorganicFertilizationPolicy.NumInorganicFerti > 0"""%(ST[-3])
         fetchallquery3 += season_filter + ";"
 
-        DS2 = pd.read_sql_query(fetchallquery3, master_input_connection)            
+        DS2 = _dating_origin(
+            pd.read_sql_query(fetchallquery3, master_input_connection))
         if date_offset and not DS2.empty:
             DS2["sowingdate"] = DS2["sowingdate"] + int(date_offset)
         fileContent += "nbinterventions\n"
@@ -364,11 +450,12 @@ class SticsFictec1Converter(Converter):
         DT = pd.read_sql_query(T, ModelDictionary_Connection)            
         zz1 = fileContent
         
-        fetchallquery2 = """SELECT SimUnitList.idsim, CropManagement.sowingdate, OrganicFOperations.Dferti, OrganicFOperations.OFNumber, OrganicFOperations.CNferti, 
+        fetchallquery2 = """SELECT SimUnitList.idsim, CropManagement.sowingdate, SimUnitList.StartDay, OrganicFOperations.Dferti, OrganicFOperations.OFNumber, OrganicFOperations.CNferti, 
         OrganicFOperations.NFerti, OrganicFOperations.Qmanure, OrganicFOperations.TypeResidues, ListResidues.idresidueStics, CropManagement.SoilTillPolicyCode 
         FROM ListResidues INNER JOIN ((OrganicFertilizationPolicy INNER JOIN (CropManagement INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt) 
         ON OrganicFertilizationPolicy.OFertiPolicyCode = CropManagement.OFertiPolicyCode) INNER JOIN OrganicFOperations ON OrganicFertilizationPolicy.OFertiPolicyCode
-        = OrganicFOperations.OFertiPolicyCode) ON ListResidues.TypeResidues = OrganicFOperations.TypeResidues where idSim='%s' and CropManagement.PlantOrder=2"""%(ST[-3])
+        = OrganicFOperations.OFertiPolicyCode) ON ListResidues.TypeResidues = OrganicFOperations.TypeResidues where idSim='%s' and CropManagement.PlantOrder=2
+        and OrganicFertilizationPolicy.NumOrganicFerti > 0"""%(ST[-3])
         fetchallquery2 += season_filter + " Order by OFNumber;"
 
         fileContent = ""
@@ -379,7 +466,8 @@ class SticsFictec1Converter(Converter):
         Sql = """SELECT SoilTillPolicy.SoilTillPolicyCode, SoilTillageOperations.STNumber, SoilTillPolicy.NumTillOperations, SoilTillageOperations.DepthResUp, SoilTillageOperations.DepthResLow, SoilTillageOperations.DSTill
                 FROM SoilTillPolicy INNER JOIN SoilTillageOperations ON SoilTillPolicy.SoilTillPolicyCode = SoilTillageOperations.SoilTillPolicyCode
                 where SoilTillPolicy.SoilTillPolicyCode= '%s';"""%(rw["SoilTillPolicyCode"])
-        DS2 = pd.read_sql_query(fetchallquery2, master_input_connection)   
+        DS2 = _dating_origin(
+            pd.read_sql_query(fetchallquery2, master_input_connection))
         if date_offset and not DS2.empty:
             DS2["sowingdate"] = DS2["sowingdate"] + int(date_offset)
         rows2 = DS2.to_dict(orient='records')
@@ -396,11 +484,7 @@ class SticsFictec1Converter(Converter):
                     fileContent += "julres coderes qres Crespc CsurNres Nminres eaures" + "\n"
                     fileContent += str(_stics_date(rows2[i]["sowingdate"], rows2[i]["Dferti"])) + " "
                     fileContent += str(rows2[i]["idresidueStics"]) + " "
-                    fileContent += str(int(rows2[i]["Qmanure"])/1000) + " "
-                    fileContent += str(rows2[i]["CNferti"] * rows2[i]["NFerti"]) + " "
-                    fileContent += str(rows2[i]["CNferti"]) + " "
-                    fileContent += str(rows2[i]["NFerti"]) + " "
-                    fileContent += self.FormatSticsRawData(DT, "eaures") + "\n"
+                    fileContent += _residue_amount(rows2[i], DT, self) + "\n"
         fileContent += self.format_item(DT, "code_auto_profres")
         fileContent += self.format_item(DT, "resk")
         fileContent += self.format_item(DT, "resz")
@@ -414,7 +498,8 @@ class SticsFictec1Converter(Converter):
                 fileContent += format(dataTill[i]["DepthResLow"], ".0f") + "\n"
 
         fileContent += "iplt0\n"
-        fileContent += str(_stics_date(rw["sowingdate"])) + "\n"
+        fileContent += str(_stics_date(rw["sowingdate"])
+                           if len(sows) > 1 and sows[1] else NO_SOWING) + "\n"
         fileContent += self.format_item( DT, "profsem")
         fileContent += "densitesem\n"
         fileContent += str(format(rw["sdens"], ".2f"))+ "\n"
@@ -492,13 +577,15 @@ class SticsFictec1Converter(Converter):
         fileContent += self.format_item(DT, "Qtot_N")
 
 
-        fetchallquery3 = """Select SimUnitList.idsim, InorganicFOperations.N, CropManagement.sowingdate, InorganicFOperations.Dferti, InorganicFertilizationPolicy.NumInorganicFerti
+        fetchallquery3 = """Select SimUnitList.idsim, InorganicFOperations.N, CropManagement.sowingdate, SimUnitList.StartDay, InorganicFOperations.Dferti, InorganicFertilizationPolicy.NumInorganicFerti
                 FROM(InorganicFertilizationPolicy INNER JOIN InorganicFOperations On InorganicFertilizationPolicy.InorgFertiPolicyCode = InorganicFOperations.InorgFertiPolicyCode)
                 INNER JOIN (CropManagement INNER JOIN SimUnitList On CropManagement.idMangt = SimUnitList.idMangt) On InorganicFertilizationPolicy.InorgFertiPolicyCode =
-                CropManagement.InoFertiPolicyCode where idSim='%s' and CropManagement.PlantOrder = 2"""%(ST[-3])
+                CropManagement.InoFertiPolicyCode where idSim='%s' and CropManagement.PlantOrder = 2
+            and InorganicFertilizationPolicy.NumInorganicFerti > 0"""%(ST[-3])
         fetchallquery3 += season_filter + ";"
 
-        DS2 = pd.read_sql_query(fetchallquery3, master_input_connection)            
+        DS2 = _dating_origin(
+            pd.read_sql_query(fetchallquery3, master_input_connection))
         if date_offset and not DS2.empty:
             DS2["sowingdate"] = DS2["sowingdate"] + int(date_offset)
         fileContent += "nbinterventions\n"

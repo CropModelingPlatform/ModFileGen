@@ -10,9 +10,9 @@ git diff:
 Three fixtures exist:
 
 ``masterinput``
-    The MasterInput input tables. Output tables (``SummaryOutput``,
-    ``*DailyOutput``, ``SticsProfile``) are left out: their columns depend on
-    the output configuration and the converters create them when missing.
+    The MasterInput input tables plus the empty standard ``SummaryOutput``
+    schema. Other output tables (``*DailyOutput``, ``SticsProfile``) are left
+    out and created by the converters when needed.
 
 ``modelsdictionary``
     Only the ``Variables`` table of ModelsDictionary, the one the converters
@@ -219,7 +219,20 @@ def build_database(out_db, sources_dir):
 
 
 def export_masterinput(source_db, sources_dir=MASTERINPUT_SOURCES):
-    return export_database(source_db, sources_dir, skip_table=is_output_table)
+    """Export inputs and a clean standard summary schema, never old results."""
+    result = export_database(source_db, sources_dir, skip_table=is_output_table)
+    from modfilegen.output_configuration import OutputConfiguration
+    sources_dir = Path(sources_dir)
+    with sqlite3.connect(':memory:') as connection:
+        OutputConfiguration.from_files().ensure_summary_output_schema(connection)
+        sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE name='SummaryOutput'").fetchone()[0]
+        columns = [r[1] for r in connection.execute('PRAGMA table_info(SummaryOutput)')]
+    with (sources_dir / 'schema.sql').open('a', encoding='utf-8') as handle:
+        handle.write('\n' + sql + ';\n')
+    with (sources_dir / 'SummaryOutput.csv').open('w', encoding='utf-8', newline='') as handle:
+        csv.writer(handle, lineterminator='\n').writerow(columns)
+    return result
 
 
 def build_masterinput(out_db, sources_dir=MASTERINPUT_SOURCES):

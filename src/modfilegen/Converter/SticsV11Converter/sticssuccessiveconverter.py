@@ -50,6 +50,8 @@ from .sticsconverter import (
     create_df_summary,
     export as prepare_sqlite_indexes,
     fetch_data_from_sqlite,
+    save_daily_output,
+    save_profile_output,
     write_file,
 )
 
@@ -369,6 +371,7 @@ def load_static_stics_files(package):
 def create_context(
     mi, md, directory_path, temp_dir, pltfolder, package, dt,
     soil_ids=None, q0_strategy="default", management_ids=None, point_ids=None,
+    ini_ids=None,
     stics_executable=None, albedo_strategy="measured", output_options=None,
 ):
     template_rap, var, prof = load_static_stics_files(package)
@@ -430,6 +433,9 @@ def create_context(
     context["parameter_resolver"].prefetch_point(
         "sticsv11", {"station"}, set(point_ids or ())
     )
+    context["parameter_resolver"].prefetch_initial_conditions(
+        "sticsv11", {"ficini"}, set(ini_ids or ())
+    )
     context["coordinate_resolver"] = CoordinateResolver(context["master"])
     context["coordinate_resolver"].prefetch(set(point_ids or ()))
     context["soil_repository"] = SoilDataRepository(
@@ -490,6 +496,7 @@ def generate_season_inputs(simulation, season, context):
     sticsficiniconverter.SticsFicIniConverter().export(
         sim_path, context["dictionary"], context["master"], str(usmdir),
         season_order=management_season_order, dt=context["dt"],
+        parameter_resolver=context["parameter_resolver"],
     )
     sticsclimatconverter.SticsClimatConverter().export(
         sim_path,
@@ -549,6 +556,13 @@ def collect_reports(
         if not report.exists():
             print(f"Warning: {report} does not exist", flush=True)
             continue
+        if report.stat().st_size == 0:
+            # As on the standard path: a season that reached no stage
+            # writes nothing, and that cannot be allowed to end the run.
+            print(f"Warning: {report} is empty, so this season contributes"
+                  " no summary row", flush=True)
+            report.unlink()
+            continue
         lines = report.read_text().splitlines()
         if lines and "ansemis" not in lines[0]:
             report.write_text(report_header + "\n" + "\n".join(lines) + "\n")
@@ -574,6 +588,7 @@ def process_simulation(
             soil_ids={simulation["idsoil"]},
             management_ids={simulation["idMangt"]},
             point_ids={simulation["idPoint"]},
+            ini_ids={simulation["idIni"]},
             q0_strategy=q0_strategy,
         )
     usm_dirs = []
@@ -668,6 +683,7 @@ def process_simulation_batch(
         soil_ids={simulation["idsoil"] for simulation in simulations},
         management_ids={simulation["idMangt"] for simulation in simulations},
         point_ids={simulation["idPoint"] for simulation in simulations},
+        ini_ids={simulation["idIni"] for simulation in simulations},
         q0_strategy=q0_strategy,
         stics_executable=stics_executable,
         albedo_strategy=albedo_strategy,
@@ -736,10 +752,24 @@ def main(simulations=None):
         for batch in batches
     )
     results = [result for batch in batch_results for result in batch]
-    frames = [
-        result[0] for result in results
-        if result is not None and result[0] is not None and not result[0].empty
-    ]
+    # Each result is (summary, daily, profile). Only the summary was being
+    # kept, so `--mode successive` produced no daily output and no profile
+    # at all: `process_simulation` reads them, labels them by SeasonOrder
+    # and by plant, concatenates them -- 962 daily rows and 17 325 profile
+    # rows for one three-season rotation -- and they were dropped here.
+    # `--mode standard` was unaffected, because the combined chunk runner
+    # in `sticsconverter` keeps all three, which is why an intercrop had
+    # its daily output and a rotation did not.
+    frames, daily_frames, profile_frames = [], [], []
+    for result in results:
+        if result is None:
+            continue
+        summary, daily, profile = result
+        for frame, collected in (
+                (summary, frames), (daily, daily_frames),
+                (profile, profile_frames)):
+            if frame is not None and not frame.empty:
+                collected.append(frame)
     if not frames:
         print("No STICS reports produced.", flush=True)
         return None
@@ -770,6 +800,15 @@ def main(simulations=None):
         if added_columns:
             print("SummaryOutput columns added: " + ", ".join(added_columns), flush=True)
         print(f"✅ {len(canonical_summary)} rows inserted into SummaryOutput.", flush=True)
+        if int(dailyoutput) == 1:
+            # The same two writers the standard path uses, so a successive
+            # run lands in the same two tables with the same columns.
+            save_daily_output(
+                pd.concat(daily_frames, ignore_index=True, sort=False)
+                if daily_frames else pd.DataFrame(), mi)
+            save_profile_output(
+                pd.concat(profile_frames, ignore_index=True, sort=False)
+                if profile_frames else pd.DataFrame(), mi)
     print(f"STICS successive total time: {time() - started:.2f}s", flush=True)
     return str(result_path)
 

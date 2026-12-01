@@ -5,6 +5,45 @@ import pandas as pd
 import traceback
 from modfilegen.paths import path_parts
 
+def _forcing(value):
+    """One daily weather value, with the precision the source carries.
+
+    Every column here is a **forcing** and not a result: STICS reports its
+    own outputs to one decimal, and writing its inputs that way instead
+    rounds the measurement away. This workspace carries three columns to
+    two decimals -- a CO2 of 408.72 every day, one wind of 1.88 and one
+    minimum temperature of 23.02 -- and `.1f` wrote 408.7, 1.9 and 23.0.
+
+    Small, and not cosmetic. Compared with the `climat.txt` JavaSTICS
+    generates from the same workspace, those three values were the whole
+    of the difference, and they moved the sorghum's grain number from
+    8224.571 to 8224.660. A round trip cannot reach zero on a column it
+    rounds.
+
+    Six significant figures, which covers every value in this corpus
+    without inventing a digit, and leaves `-999.9` and a plain `0` as
+    they are -- which is what JavaSTICS writes too.
+    """
+    return format(float(value), ".6g")
+
+
+def _column(values, width):
+    """One weather column, separated from the one before it whatever its width.
+
+    The layout was fixed-width and the separation accidental: with every
+    value written to one decimal nothing exceeded six characters, so
+    right-justifying to seven always left a space. Keeping the source's
+    precision broke that -- a PET of 3.65973 is seven characters, and
+    `15.8` `3.65973` came out as `15.83.65973`, which STICS reads as one
+    number and then refuses the file.
+
+    So the space is explicit and the padding is only alignment. A value
+    short enough still lands on exactly the same column as before, which
+    is why `climat.txt` is unchanged for a workspace whose values are.
+    """
+    return " " + values.str.rjust(width - 1)
+
+
 class SticsClimatConverter(Converter):
     def __init__(self):
         super().__init__()
@@ -84,14 +123,14 @@ class SticsClimatConverter(Converter):
             DA['Nmonth'].astype(str).str.rjust(3) +
             DA['NdayM'].astype(str).str.rjust(3) +
             DA['DOY'].astype(str).str.rjust(4) +
-            DA['tmin'].apply(lambda x: format(x, ".1f")).str.rjust(8) +
-            DA['tmax'].apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            DA['srad'].apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            DA['Etppm'].apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            DA['rain'].apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            DA['wind'].apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            vapeurp_values.apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            co2_values.apply(lambda x: format(x, ".1f")).str.rjust(7) + '\n'
+            _column(DA['tmin'].apply(_forcing), 8) +
+            _column(DA['tmax'].apply(_forcing), 7) +
+            _column(DA['srad'].apply(_forcing), 7) +
+            _column(DA['Etppm'].apply(_forcing), 7) +
+            _column(DA['rain'].apply(_forcing), 7) +
+            _column(DA['wind'].apply(_forcing), 7) +
+            _column(vapeurp_values.apply(_forcing), 7) +
+            _column(co2_values.apply(_forcing), 7) + '\n'
         )
         
         fileContent = ''.join(lines.tolist())        

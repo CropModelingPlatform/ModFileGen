@@ -77,7 +77,13 @@ def collect_daily_outputs(directory_path, key, idsim, season_order, is_mixed_cro
     daily_frames = []
     pattern = f"mod_s_{key}__mod_s*.sti"
     for daily_path in sorted(Path(directory_path).glob(pattern)):
-        source_name = daily_path.stem.split("__", 1)[-1]
+        # The LAST separator, not the first: a successive season's
+        # directory is named `<idsim>__season_001`, so the key carries a
+        # `__` of its own and splitting on the first one returned
+        # `season_001__mod_spmaize`. The suffix then began with `n` and
+        # both plants of an intercrop season came out unlabelled -- 462
+        # rows in one table that could not be told apart.
+        source_name = daily_path.stem.rsplit("__", 1)[-1]
         plant_role = ""
         if is_mixed_crop:
             suffix = source_name[len("mod_s"):].lower()
@@ -126,7 +132,8 @@ def collect_profile_outputs(directory_path, key, idsim, season_order, is_mixed_c
     profile_frames = []
     pattern = f"mod_profil_{key}__mod_profil*.sti"
     for profile_path in sorted(Path(directory_path).glob(pattern)):
-        source_name = profile_path.stem.split("__", 1)[-1]
+        # The last separator, for the reason `collect_daily_outputs` gives.
+        source_name = profile_path.stem.rsplit("__", 1)[-1]
         plant_role = ""
         if is_mixed_crop:
             suffix = source_name[len("mod_profil"):].lower()
@@ -956,6 +963,12 @@ def process_chunk(*args):
         "sticsv11", {"station"},
         {row["idPoint"] for row in chunk if row["idPoint"] is not None},
     )
+    # One query for the chunk, like every other level: the ficini writer
+    # reads an override per idIni and must not go to the database per USM.
+    parameter_resolver.prefetch_initial_conditions(
+        "sticsv11", {"ficini"},
+        {row["idIni"] for row in chunk if row["idIni"] is not None},
+    )
     soil_repository = SoilDataRepository(
         MasterInput_Connection, albedo_strategy=albedo_strategy)
     soil_repository.prefetch(soil_ids)
@@ -1049,7 +1062,8 @@ def process_chunk(*args):
             if iniid not in initable:            
                 ficiniconverter = sticsficiniconverter.SticsFicIniConverter()
                 r = ficiniconverter.export(
-                    simPath, ModelDictionary_Connection, MasterInput_Connection, usmdir, dt=dt
+                    simPath, ModelDictionary_Connection, MasterInput_Connection,
+                    usmdir, dt=dt, parameter_resolver=parameter_resolver,
                 )
                 initable[iniid] = r
                 del ficiniconverter  # Free converter
@@ -1136,6 +1150,18 @@ def process_chunk(*args):
             for plant_role, report_path in reports:
                 if not os.path.exists(report_path):
                     print(f"Warning: {report_path} does not exist")
+                    continue
+                # A USM can legitimately write no report row -- the
+                # example's BareSoil reaches no crop stage -- and an empty
+                # report used to take the whole run's post-processing with
+                # it, `remove_comma` indexing `cod[-1]` of nothing. Said
+                # rather than passed over: a USM with no row is either
+                # bare soil or a simulation that got nowhere, and the two
+                # are told apart by looking, not by silence.
+                if os.path.getsize(report_path) == 0:
+                    print(f"Warning: {report_path} is empty, so this USM"
+                          " contributes no summary row")
+                    os.remove(report_path)
                     continue
 
                 plant_df = create_df_summary(

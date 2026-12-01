@@ -15,8 +15,10 @@ act on.
 
 import argparse
 import json
+import multiprocessing
 import sys
 
+from modfilegen import frozen
 from modfilegen import (
     convert_stics_cultivars_command,
     engines,
@@ -167,6 +169,15 @@ def build_parser():
 
 
 def main(argv=None):
+    # Before the command line is parsed, because a frozen build is how a
+    # parallel worker gets started: there is no interpreter to hand it, so
+    # loky re-executes this program with an interpreter's arguments. Both
+    # calls are no-ops in a normal install. `freeze_support` covers the
+    # stdlib convention, which loky uses for its workers on Windows only;
+    # `serve_if_worker` covers the rest, including the resource tracker,
+    # which no platform exempts. See `modfilegen.frozen`.
+    multiprocessing.freeze_support()
+    frozen.serve_if_worker()
     parser = build_parser()
     # A --config file becomes the run parser's defaults before the real
     # parse, so that a flag on the command line still wins.

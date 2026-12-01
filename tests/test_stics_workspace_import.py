@@ -14,9 +14,28 @@ from modfilegen.Importer.SticsImporter.observations import (
     split_variable,
 )
 from modfilegen.Importer.SticsImporter.workspace import (
+    Usm,
     climate_year,
+    days_in_year,
     read_workspace,
 )
+
+
+def _workspace(directory):
+    """A ``Workspace`` over ``directory``, with no USM: these ask about
+    ``path``, which is a question about the directory alone."""
+    from modfilegen.Importer.SticsImporter.workspace import Workspace
+
+    return Workspace(directory=Path(directory), version="11.0", usms=())
+
+
+def _usm(start_day, end_day, first, second):
+    """The smallest ``Usm`` the date arithmetic needs: a window and its
+    climate names, which is where the years come from."""
+    return Usm(
+        name="one", start_day=start_day, end_day=end_day, soil_name="soil",
+        climate_first=first, climate_second=second,
+    )
 
 INSTALL = Path("/mnt/d/docs/JavaSTICS-v11.0.0")
 EXAMPLE = INSTALL / "example"
@@ -221,7 +240,10 @@ def test_every_usm_of_the_example_workspace_reads():
     assert workspace.problems == ()
     assert [usm.name for usm in workspace.usms if usm.is_intercrop] == [
         "intercrop_pea_barley"]
-    assert len([usm for usm in workspace.usms if usm.crosses_the_year]) == 19
+    # 17, not 19: Miscanthus_2008 and Miscanthus_2012 run day 1 to day 366
+    # of a leap year, which is 31 December and so inside their own year.
+    # Measured against 365 they looked like windows that cross it.
+    assert len([usm for usm in workspace.usms if usm.crosses_the_year]) == 17
     # The chain the XML does not record: three USMs on one soil over three
     # consecutive climate years. Ten Miscanthus years have the same
     # signature and are ten independent simulations, which is why the
@@ -816,3 +838,131 @@ def test_every_station_file_of_the_example_reads():
     # belong in point overrides rather than in Coordinates.
     assert "latitude" not in station.model_parameters
     assert station.model_parameters["zr"] == "2.50000"
+
+
+# --- what a window's dates really are -------------------------------------
+#
+# Both of these were skipping a USM before it reached the engine, and both
+# are arithmetic: 365 is not a year's length, and the end year is not the
+# second climate file's year.
+
+def test_a_window_inside_its_starting_year_does_not_cross_it():
+    usm = _usm(start_day=112, end_day=360, first="climaisj.1996",
+               second="climaisj.1996")
+
+    assert usm.crosses_the_year is False
+    assert usm.ends_at == (1996, 360)
+    assert usm.years == (1996,)
+
+
+def test_the_last_day_of_a_leap_year_is_366_and_not_a_crossing():
+    """``datefin`` 366 from a leap year is 31 December, not 1 January."""
+    usm = _usm(start_day=1, end_day=366, first="climbldj.2000",
+               second="climbldj.2000")
+
+    assert usm.crosses_the_year is False
+    assert usm.ends_at == (2000, 366)
+
+
+def test_a_leap_starting_year_takes_366_off_and_not_365():
+    """``DurumWheat`` runs 243 to 622 from 2000, so it ends on day 256 of
+    2001 and not 257. One day was enough: its climate file ends exactly on
+    day 256, so the weather-coverage check refused the USM for want of a
+    day that was never missing."""
+    usm = _usm(start_day=243, end_day=622, first="climbldj.2000",
+               second="climbldj.2001")
+
+    assert usm.crosses_the_year is True
+    assert usm.ends_at == (2001, 256)
+    assert usm.years == (2000, 2001)
+
+
+def test_the_end_year_is_where_the_window_stops_not_the_second_climate_year():
+    """``DurumWheat_4years`` names 1992 and 1996 and runs 270 to 577, which
+    is day 211 of 1993. Reading the end year off the second climate name put
+    it in 1996, four years past where the window actually stops."""
+    usm = _usm(start_day=270, end_day=577, first="statio5j.1992",
+               second="statio5j.1996")
+
+    assert usm.ends_at == (1993, 211)
+    assert usm.years == (1992, 1993)
+
+
+def test_the_years_between_two_named_climates_are_reached_by_the_pattern():
+    """``usms.xml`` names two climate files however many years a window
+    spans, so 1993 -- the whole year that crop grew in -- was going unread.
+    The two named files are kept as given; only what they do not cover is
+    derived."""
+    usm = _usm(start_day=270, end_day=577, first="statio5j.1992",
+               second="statio5j.1996")
+
+    assert usm.climate_files == (
+        "statio5j.1992", "statio5j.1993", "statio5j.1996")
+
+
+def test_a_climate_named_outside_the_window_is_still_kept():
+    """It was named, and refusing to look at it would lose a year the
+    window may reach through a succession."""
+    usm = _usm(start_day=270, end_day=300, first="statio5j.1992",
+               second="statio5j.1996")
+
+    assert "statio5j.1996" in usm.climate_files
+
+
+# --- a name that only a case-sensitive filesystem gets wrong ---------------
+
+def test_a_name_that_matches_exactly_is_taken_as_given(tmp_path):
+    (tmp_path / "Cowpea_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    (tmp_path / "cowpea_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    workspace = _workspace(tmp_path)
+
+    assert workspace.path("cowpea_tec.xml").name == "cowpea_tec.xml"
+    assert workspace.path("Cowpea_tec.xml").name == "Cowpea_tec.xml"
+
+
+def test_a_name_differing_only_in_case_is_still_found(tmp_path):
+    """``usms.xml`` names ``cowpea_tec.xml`` and the file is
+    ``Cowpea_tec.xml``.
+
+    On Windows and on a default macOS volume those are one file; on Linux
+    they are two, so the workspace that imported on the laptop it was
+    built on was refused in the container -- and one refused USM writes no
+    workspace at all, so a single letter cost the whole import. The same
+    `usms.xml` names that file both ways, once per spelling, which is how
+    it went unnoticed.
+    """
+    (tmp_path / "Cowpea_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    workspace = _workspace(tmp_path)
+
+    requested = tmp_path / "cowpea_tec.xml"
+    resolved = workspace.path("cowpea_tec.xml")
+    assert resolved.is_file()
+    assert resolved.samefile(tmp_path / "Cowpea_tec.xml")
+    # Native resolution wins on case-insensitive volumes; fallback returns
+    # the directory entry's spelling only when the requested path is absent.
+    assert resolved.name == (requested.name if requested.exists() else "Cowpea_tec.xml")
+
+
+def test_two_files_differing_only_in_case_are_not_guessed_between(tmp_path):
+    """Only a case-sensitive filesystem can hold both, and there is no
+    reason to prefer either: the name is reported as missing instead."""
+    (tmp_path / "COWPEA_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    (tmp_path / "Cowpea_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    # Probe the actual test directory, not the OS: macOS volumes and
+    # Windows directories may be configured with either case behavior.
+    matches = [p for p in tmp_path.iterdir()
+               if p.name.casefold() == "cowpea_tec.xml"]
+    if len(matches) != 2:
+        pytest.skip("this filesystem cannot hold two names differing only in case")
+    workspace = _workspace(tmp_path)
+
+    resolved = workspace.path("cowpea_tec.xml")
+    assert resolved.name == "cowpea_tec.xml"
+    assert not resolved.exists()
+
+
+def test_a_name_nothing_matches_is_returned_as_asked_for(tmp_path):
+    """So the caller reports the name the workspace used, not a guess."""
+    workspace = _workspace(tmp_path)
+
+    assert workspace.path("absent_tec.xml").name == "absent_tec.xml"
