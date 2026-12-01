@@ -728,6 +728,7 @@ def test_a_level_several_soils_share_becomes_one_set_per_conversion(
 @needs_corpus
 def test_import_replaces_the_whole_experiment(masterinput_copy, modelsdictionary_db):
     with sqlite3.connect(masterinput_copy) as connection, sqlite3.connect(modelsdictionary_db) as dictionary:
+        connection.execute('DROP TABLE IF EXISTS SummaryOutput')
         connection.execute('CREATE TABLE SummaryOutput (old_value TEXT)')
         connection.execute("INSERT INTO SummaryOutput VALUES ('old')")
         connection.execute('CREATE TABLE DssatDailyOutput (old_value TEXT)')

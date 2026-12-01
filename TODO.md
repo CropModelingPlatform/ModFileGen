@@ -1870,6 +1870,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Include an empty standard SummaryOutput table in agriscale fixture
+  MasterInput databases; document the schema migration, preserve clean
+  export/rebuild behavior, and update the packaged selftest digest.
+
 - [x] Make STICS filename-case tests portable: verify native file identity
   on case-insensitive volumes and exercise ambiguous-name fallback only
   when the test filesystem supports two distinct case variants.

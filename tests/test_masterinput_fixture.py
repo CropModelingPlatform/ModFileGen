@@ -28,9 +28,14 @@ def test_fixture_row_counts_match_csv(masterinput_db):
             assert count == rows, path.stem
 
 
-def test_fixture_has_no_output_tables(masterinput_db):
+def test_fixture_has_empty_standard_summary_and_no_other_output_tables(masterinput_db):
     with sqlite3.connect(masterinput_db) as connection:
-        assert not [name for name in _tables(connection) if is_output_table(name)]
+        from modfilegen.output_configuration import OutputConfiguration
+        outputs = {name for name in _tables(connection) if is_output_table(name)}
+        assert outputs == {'SummaryOutput'}
+        assert connection.execute('SELECT count(*) FROM SummaryOutput').fetchone()[0] == 0
+        columns = {r[1]: r[2] for r in connection.execute('PRAGMA table_info(SummaryOutput)')}
+        assert columns == dict(OutputConfiguration.from_files().summary_columns('legacy'))
 
 
 def test_null_marker_and_empty_string_are_distinct(masterinput_db):
@@ -128,3 +133,20 @@ def test_the_overridden_season_is_the_one_that_grows_the_legume(masterinput_db):
         ).fetchone()
 
     assert species == "peanut"
+
+
+def test_export_rebuilds_empty_summary_without_previous_results(masterinput_db, tmp_path):
+    from build_fixtures import export_masterinput, build_masterinput
+    source = tmp_path / 'with_results.db'
+    with sqlite3.connect(masterinput_db) as original, sqlite3.connect(source) as copied:
+        original.backup(copied)
+        copied.execute("INSERT INTO SummaryOutput (Model, IdSim) VALUES ('stics', 'old')")
+        copied.execute('ALTER TABLE SummaryOutput ADD COLUMN CustomResult REAL')
+    sources = tmp_path / 'sources'
+    export_masterinput(source, sources)
+    rebuilt = build_masterinput(tmp_path / 'rebuilt.db', sources)
+    with sqlite3.connect(rebuilt) as connection:
+        assert connection.execute('SELECT count(*) FROM SummaryOutput').fetchone()[0] == 0
+        columns = [r[1] for r in connection.execute('PRAGMA table_info(SummaryOutput)')]
+        assert 'Model' in columns
+        assert 'CustomResult' not in columns

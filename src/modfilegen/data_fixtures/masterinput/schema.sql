@@ -416,3 +416,5 @@ ON InitialConditionsParameterOverrides (Model, TargetTable, idIni);
 
 CREATE INDEX IF NOT EXISTS idx_simunitlist_experiment
 ON SimUnitList (idExperiment);
+
+CREATE TABLE "SummaryOutput" ("Model" TEXT, "IdSim" TEXT, "Texte" TEXT, "SeasonOrder" INTEGER, "PlantOrder" INTEGER, "lon" REAL, "lat" REAL, "time" INTEGER, "Planting" INTEGER, "Emergence" INTEGER, "Ant" INTEGER, "Mat" INTEGER, "Biom_ma" REAL, "Yield" REAL, "FreshYield" REAL, "GNumber" REAL, "GrainN_ma" REAL, "MaxLAI" REAL, "Nleac" REAL, "SoilN" REAL, "CroN_ma" REAL, "CumE" REAL, "Transp" REAL, "Harvest" INTEGER, "LeafBiomass" REAL, "RootBiomass" REAL, "MaxRootDepth" REAL, "CumNLeached" REAL, "SoilMineralN" REAL, "CumNMineralized" REAL, "CumNDenitrified" REAL, "CumNFixed" REAL, "CumN2OEmissions" REAL, "PotentialIrrigationRequirement" REAL);

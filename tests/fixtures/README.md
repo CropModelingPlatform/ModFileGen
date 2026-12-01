@@ -27,9 +27,18 @@ those tables keep only their first row, and the other simulation tables and
 the output tables are stored empty. Converting the MasterInput fixture into
 this reduced template gives the same database as with the full template.
 
-Only input tables are stored. Output tables (`SummaryOutput`,
-`*DailyOutput`, `SticsProfile`) are created by the converters, and their
-columns depend on the output configuration.
+Input tables and the empty standard `SummaryOutput` schema are stored.
+Other output tables (`*DailyOutput`, `SticsProfile`) are created by converters.
+Converters may extend `SummaryOutput` for additional output selections.
+
+### Fixture migration — 2026-12-01
+
+`migrations/20261201_add_empty_summary_output.sql` restores the standard
+legacy `SummaryOutput` schema (34 columns) in fresh MasterInput databases.
+`SummaryOutput.csv` contains its header only: no simulation results ship.
+Input data and binary fixture databases are unchanged. The packaged content
+digest is updated for this added empty table. Exporting an existing database
+also emits this clean schema and excludes all previous output rows.
 
 ## CSV conventions
 
