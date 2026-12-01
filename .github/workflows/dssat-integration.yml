@@ -133,7 +133,7 @@ jobs:
         shell: bash
         run: |
           python -m modfilegen.cli engines || true
-          for major in 47 48; do
+          for prefix in "${DSSAT_V47_PREFIX:?unset}" "${DSSAT_V48_PREFIX:?unset}"; do
             echo "--- $prefix"
             ls "$prefix" | head -5
             # The profile DSSAT will actually read. When this names a
