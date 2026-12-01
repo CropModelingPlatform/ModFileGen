@@ -506,6 +506,50 @@ def test_the_sowing_density_arrives(run, masterinput_copy):
 
 
 @needs_example
+def test_a_parameter_that_is_a_shared_column_is_not_also_a_default(
+    run, masterinput_copy
+):
+    """``ACMEinputField`` decides: a Champ naming a MasterInput column is not
+    a dictionary parameter, and the column is the one place its value lives.
+
+    ``densitesem`` is ``CropManagement.sdens``, ``iplt0`` is ``SowingDate``,
+    ``variete`` is ``IdcultivarStics``, ``profmes`` is ``SoilTotalDepth``.
+    Treating one as a parameter wrote the value twice, and the second write
+    moved the reference: maize sown at 9.5 plants per m2 turned
+    ``fictec1.densitesem``'s 110 into 9.5 for every simulation that falls
+    back on the dictionary. The override row it also wrote was dead weight,
+    the exporter reading the column.
+    """
+    assert run(masterinput_copy, "--usm", "maize") == 0
+
+    shared = rows(
+        run.dictionary,
+        "SELECT [Table], Champ, Default_Value_Datamill AS datamill,"
+        " defaultValueOtherSource AS imported FROM Variables"
+        " WHERE lower(model) = 'sticsv11'"
+        " AND lower(Champ) IN ('densitesem', 'iplt0', 'variete', 'profmes')"
+        " ORDER BY [Table], Champ")
+
+    assert shared, "the dictionary declares these four"
+    assert all(one["imported"] is None for one in shared), shared
+    assert [one for one in shared
+            if (one["Table"], one["Champ"]) == ("fictec1", "densitesem")
+            ][0]["datamill"] == "110.00000"
+
+    assert rows(
+        masterinput_copy,
+        "SELECT Parameter FROM CropManagementParameterOverrides"
+        " WHERE lower(Parameter) IN"
+        " ('densitesem', 'iplt0', 'variete', 'profmes')") == []
+
+    # The one place it does live, and the value the export reads back.
+    assert rows(
+        masterinput_copy,
+        "SELECT sdens FROM CropManagement WHERE idMangt = 'maize'"
+    )[0]["sdens"] == 9.5
+
+
+@needs_example
 def test_the_cultivar_is_named_from_both_files(run, masterinput_copy):
     """Neither file names the crop on its own: the technical file gives an
     index -- variete 4 -- and the plant file the varieties it counts in."""

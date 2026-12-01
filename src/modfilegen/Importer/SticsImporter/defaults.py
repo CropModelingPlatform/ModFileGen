@@ -34,12 +34,28 @@ class DefaultPlan:
         dictionary.backup(self.dictionary)
         self.resolver = ParameterResolver(self.dictionary, master)
         self.definitions = {}
-        for table, name in self.dictionary.execute(
-                "SELECT [Table], Champ FROM Variables WHERE lower(model)=?", (MODEL,)):
+        # A Champ whose ACMEinputField names a MasterInput column is not a
+        # dictionary parameter at all: its value lives in that column, which
+        # the shared-row mapper writes and the exporters read. STICS
+        # `densitesem` is `CropManagement.sdens`, `iplt0` is `SowingDate`,
+        # `variete` is `IdcultivarStics`, `paramsol.albedo` is `Soil.albedo`.
+        # Treating one as a parameter writes the value twice and, worse,
+        # moves the dictionary default: the first sorghum sown at 6 plants
+        # per m2 turned fictec1.densitesem's 110 into 6 for every simulation
+        # that falls back on it. The station block used to exclude latitude
+        # and altisimul by hand; those are exactly this rule's two station
+        # rows, so the hand-written list is gone.
+        self.shared = {}
+        for table, name, column in self.dictionary.execute(
+                "SELECT [Table], Champ, ACMEinputField FROM Variables"
+                " WHERE lower(model)=?", (MODEL,)):
             key = (table.casefold(), name.casefold())
             if key in self.definitions:
                 raise ValueError(f'ambiguous Variables definition: {key}')
             self.definitions[key] = (table, name)
+            column = (column or '').strip()
+            if column and column.casefold() != 'null':
+                self.shared[key] = column
         self.baselines = {}
         self.rows = {}
         self.scopes = {}
@@ -52,6 +68,11 @@ class DefaultPlan:
         if raw is None or not str(raw).strip():
             return
         key = (context.table.casefold(), name.casefold())
+        if key in self.shared:
+            self.events.append(dict(state='shared', table=context.table,
+                                    parameter=name, source=source, value=raw,
+                                    column=self.shared[key]))
+            return
         definition = self.definitions.get(key)
         if definition is None:
             self.events.append(dict(state='unmapped', table=context.table, parameter=name,
@@ -90,12 +111,11 @@ class DefaultPlan:
         self.events.append(dict(state=state, table=table, parameter=champ, source=source,
                                 value=raw, owner=dict(context.owner[1]) if context.owner else {}))
 
-    def block(self, context, root, source, excluded=()):
+    def block(self, context, root, source):
         """Read scalar params/options; never mistake intervention rows for defaults."""
         block = read_block(root)
         for name, raw in {**block.params, **block.options}.items():
-            if name.casefold() not in {n.casefold() for n in excluded}:
-                self.add(context, name, raw, source)
+            self.add(context, name, raw, source)
 
     def general(self, workspace):
         for filename, tables in (('param_gen.xml', GENERAL_TABLES),
@@ -129,7 +149,7 @@ class DefaultPlan:
                 point_id = change.rows_of('Coordinates')[0].values['idPoint']
                 context = Context('station', ('PointParameterOverrides', (('idPoint', point_id),)))
                 self.block(context, ET.parse(sources.station.source_file).getroot(),
-                           sources.station.source_file, ('latitude', 'altisimul'))
+                           sources.station.source_file)
             for index, technical in enumerate(sources.technical):
                 crop = next(r for r in management if r.values['SeasonOrder'] == season_order
                             and r.values['PlantOrder'] == index + 1)

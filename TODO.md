@@ -2433,6 +2433,17 @@ should be moved to an issue while retaining a short link here.
   or `_3`; JavaSTICS' `example` reports none, so this is specific to these
   `param_gen` files.
 
+- [x] Keep a Champ that names a MasterInput column out of the STICS import's
+  dictionary plan. `ACMEinputField` is the declaration: `densitesem` is
+  `CropManagement.sdens`, `iplt0` is `SowingDate`, `variete` is
+  `IdcultivarStics`, `profmes` is `SoilTotalDepth`, `paramsol.albedo` is
+  `Soil.albedo`. Treating one as a parameter wrote the value twice and moved
+  the reference -- the first sorghum sown at 6 plants/m2 turned
+  `fictec1.densitesem`'s 110 into 6 for every simulation falling back on the
+  dictionary. 33 `sticsv11` Champs declare a column; they now leave the plan
+  with a `shared` state, which also replaces the hand-written `latitude`
+  and `altisimul` exclusion of the station block.
+
 - [ ] Decide what a second workspace imported into the same ModelsDictionary
   should do with `defaultValueOtherSource`. The baseline is re-established
   per import, so importing workspace B reinterprets the overrides workspace
