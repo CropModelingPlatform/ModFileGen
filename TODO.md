@@ -21,9 +21,48 @@ and linked to an issue or pull request when one exists.
 
 ## Next
 
-- [ ] Run the migrated Complex_formalisms_Antoine workspace through JavaSTICS
-  v11 with Java 17, review v11-only defaults (including cowpea's structural
-  template fallback), and validate model input acceptance and output behavior.
+- [x] **The migrated Complex_formalisms_Antoine workspace runs through
+  JavaSTICS v11, and agriscale agrees with it on every value.** Java 17 is
+  in the `pycropml-wheel-314` conda environment -- the JRE bundled with
+  JavaSTICS is a Windows build -- so `java -jar JavaSticsCmd.exe --run
+  <workspace> <usm>` runs from WSL. The output selection has to be handed
+  over too: a migrated workspace carries no `rap.mod`, `var.mod` or
+  `prof.mod` at all, so JavaSTICS wrote empty ones and every
+  `mod_rapport*.sti` came out empty until `common_rap()`, `common_var()`
+  and `common_prof()` were copied in.
+
+  **110 of 110 reported values identical**, over the four USMs and the six
+  crop-seasons, on `masec(n)`, `mafruit`, `chargefruit`, the five stage
+  dates, `laimax`, `QNplante`, `Qles`, `QNapp`, `ces` and `cep`. The
+  generated inputs agree too: `climat.txt`, `fictec1.txt`, `fictec2.txt`,
+  `station.txt`, `ficplt1.txt` and `ficplt2.txt` value for value, and
+  `param.sol` and `ficini.txt` on everything but labels -- `02V2D1`
+  against `Sol` for the soil's name, `:NO3initf:` against `:NO3init:`,
+  `:densinitial:` against `densinitial`. STICS reads those by position.
+
+  Getting there cost two real defects, both found by the comparison and
+  neither visible before it:
+
+  * **JavaSTICS v11 cannot run the v10 workspace at all.** Asked to run
+    `Complex_formalisms_Antoine` it generates a v10-shaped `fictec1.txt`
+    and `stics_modulo` refuses it: *Error reading tec file: fictec1.txt at
+    variable humirac_decisemis*. So the comparison has to be
+    JavaSTICS-on-v11 against agriscale-on-v11, which is also the one that
+    isolates the converter from the migration.
+  * **A file name differing only in case.** `usms.xml` names the cowpea
+    technical file `Cowpea_tec.xml` for the intercrop's second plant and
+    `cowpea_tec.xml` for the Cowpea USM, and only one of those is on
+    disk. Windows and a default macOS volume see one file; Linux sees two.
+    The import was passing on `/mnt/d` -- drvfs is case-insensitive -- and
+    on a case-sensitive copy `Cowpea` was refused, which writes no
+    workspace at all. JavaSTICS fails on it too and more quietly still:
+    it writes no `fictec1.txt`, generates no `ficini.txt` either, and
+    STICS then reads whatever the previous USM left behind. `Workspace.path`
+    now falls back on a case-insensitive match, exact names winning and an
+    ambiguous pair left alone.
+
+  Still to look at: the cowpea structural template the migration fell back
+  on, which this comparison did not reach.
 
 - [ ] Correct the MasterInput schema foreign key from
   `InitialConditionsParameterOverrides.idIni` to `InitialConditions.idIni`:
@@ -2661,6 +2700,40 @@ should be moved to an issue while retaining a short link here.
   bare-soil USMs contribute none and the intercrop contributes two).
   `strawberry` yields 9.608, `vine` 0.872, `fescue` 3.426.
 
+- [x] **`--mode successive` writes its daily output and its profile.** It
+  wrote neither, and the asymmetry is what made it hard to see: an
+  intercrop had its daily rows and a rotation did not. Two causes, the
+  second hidden behind the first.
+
+  `sticssuccessiveconverter.main` kept only `result[0]` of the
+  `(summary, daily, profile)` each simulation returns. The other two were
+  read, labelled by `SeasonOrder` and by plant, concatenated -- 962 daily
+  rows and 17 325 profile rows for one three-season rotation, measured by
+  calling `process_simulation` directly -- and dropped. Nothing on that
+  path ever wrote `SticsDailyOutput` or `SticsProfile`. `--mode standard`
+  was unaffected: the combined chunk runner in `sticsconverter` keeps all
+  three, for its successive rows as well as its standard ones, which is
+  why a rotation declared in the database was fine and the same rotation
+  run through `--mode successive` was not. It now calls the same
+  `save_daily_output` and `save_profile_output` the standard path uses, so
+  both land in the same tables with the same columns.
+
+  With that fixed, an intercrop season came back with 462 unlabelled daily
+  rows instead of 231 principal and 231 associated. `sticsrunner` copies a
+  daily file out as `mod_s_<key>__<source>.sti` and
+  `collect_daily_outputs` split that on its **first** `__` -- but a
+  successive season's directory is named `<idsim>__season_001`, so the key
+  carries a separator of its own and the plant was read out of
+  `season_001__mod_spmaize`, whose suffix begins with `n`. Neither `a` nor
+  `p`, so both plants were written with an empty `Texte` into one table
+  that could not be told apart. `rsplit` instead of `split`, in both
+  `collect_daily_outputs` and `collect_profile_outputs`. In standard mode
+  the key has no `__`, which is the whole of why it never showed there.
+
+  Measured on the packaged fixture: **2 579 daily rows and 46 725 profile
+  rows** where there were none, the rotation separated 386 / 375 / 201 by
+  season and each intercrop season labelled `P` and `A` at 231 rows each.
+
 - [ ] Look at the other one-decimal formats of `sticsficiniconverter`.
   `densinitial` was the only one this corpus truncated -- the check was
   made over every `*_ini.xml` of `example` and nothing else is under
@@ -2682,10 +2755,19 @@ should be moved to an issue while retaining a short link here.
   exists and is keyed on `idOperation`, and the DSSAT X writer already
   reads it; the STICS writer does not. That is the shape of the fix.
 
-- [ ] Write `climat.txt` CO2 with the precision the source carries. The
-  workspace's `408.72` comes out `408.7`. It is 0.005% and changes nothing
-  measurable, but it is a truncation in a column that is a forcing, not an
-  output, so a round-trip comparison can never reach zero on it.
+- [x] **Every `climat.txt` column keeps the precision its source carries,
+  and it was measurable after all.** The note here said the CO2 truncation
+  "changes nothing measurable"; comparing against JavaSTICS said otherwise.
+  Three values were the whole of the difference between the two generated
+  files -- a CO2 of 408.72 every day, one wind of 1.88 and one minimum
+  temperature of 23.02, all written to one decimal -- and they moved the
+  sorghum's grain number from 8224.571 to 8224.660 and its soil
+  evaporation by 0.001. Every column there is a forcing, not a result, so
+  all of them go through `_forcing` now: six significant figures, which
+  covers this corpus without inventing a digit and leaves `-999.9` and a
+  plain `0` as JavaSTICS writes them. The two `climat.txt` then agree on
+  every value of all 365 days, and the two models on all 110 reported
+  values.
 
 - [ ] Make explicit the invariant `defaults.py` relies on for a station
   override: it takes `Coordinates` row 0 as the owning point, which holds

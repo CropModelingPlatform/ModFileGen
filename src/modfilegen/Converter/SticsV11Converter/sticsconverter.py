@@ -77,7 +77,13 @@ def collect_daily_outputs(directory_path, key, idsim, season_order, is_mixed_cro
     daily_frames = []
     pattern = f"mod_s_{key}__mod_s*.sti"
     for daily_path in sorted(Path(directory_path).glob(pattern)):
-        source_name = daily_path.stem.split("__", 1)[-1]
+        # The LAST separator, not the first: a successive season's
+        # directory is named `<idsim>__season_001`, so the key carries a
+        # `__` of its own and splitting on the first one returned
+        # `season_001__mod_spmaize`. The suffix then began with `n` and
+        # both plants of an intercrop season came out unlabelled -- 462
+        # rows in one table that could not be told apart.
+        source_name = daily_path.stem.rsplit("__", 1)[-1]
         plant_role = ""
         if is_mixed_crop:
             suffix = source_name[len("mod_s"):].lower()
@@ -126,7 +132,8 @@ def collect_profile_outputs(directory_path, key, idsim, season_order, is_mixed_c
     profile_frames = []
     pattern = f"mod_profil_{key}__mod_profil*.sti"
     for profile_path in sorted(Path(directory_path).glob(pattern)):
-        source_name = profile_path.stem.split("__", 1)[-1]
+        # The last separator, for the reason `collect_daily_outputs` gives.
+        source_name = profile_path.stem.rsplit("__", 1)[-1]
         plant_role = ""
         if is_mixed_crop:
             suffix = source_name[len("mod_profil"):].lower()
