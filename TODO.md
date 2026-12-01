@@ -1831,6 +1831,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Apply full experiment replacement to STICS workspace imports in one
+  transaction; retain Models reference rows, replace ListCultivars/ListCultOption,
+  clear observations and outputs, and preserve prior data on a refused USM.
+
 - [x] Shorten overlong generated STICS import keys deterministically with
   a hash of the full key, preserving existing short keys and distinguishing
   operation families, plants and numbers (Antoine F120 import).

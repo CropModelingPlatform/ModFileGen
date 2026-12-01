@@ -156,7 +156,7 @@ def test_the_whole_workspace_imports_with_its_observations(masterinput_copy):
     after = counts(
         masterinput_copy, "SimUnitList", "CropManagement", "PhenologyObs",
         "ObservationSeries", "IrrigationFOperations")
-    added = {name: after[name] - before[name] for name in after}
+    added = after  # A workspace replaces all previous experiment rows.
 
     assert added["SimUnitList"] == 48
     # 48 USMs and one intercrop, which is two crop-seasons.
@@ -387,3 +387,29 @@ def test_long_generated_keys_are_stable_bounded_and_distinct():
                       identity.simulation(name * 3, 2018)):
         assert len(generated) <= 30
     assert identity.operation('short', 'MF', 1, 1) == 'short_MF1_1'
+
+
+@needs_example
+def test_replacement_preserves_catalogues_and_rolls_back_refused_workspace(masterinput_copy, monkeypatch):
+    from modfilegen import stics_import_command
+    with sqlite3.connect(masterinput_copy) as connection:
+        catalogues = {table: connection.execute(f'SELECT * FROM {table}').fetchall()
+                      for table in ('Models',)}
+    assert run(masterinput_copy, '--usm', 'maize') == 0
+    assert counts(masterinput_copy, 'SimUnitList')['SimUnitList'] == 1
+    assert counts(masterinput_copy, 'ListCultivars', 'ListCultOption') == {
+        'ListCultivars': 1, 'ListCultOption': 1}
+    with sqlite3.connect(masterinput_copy) as connection:
+        for table, original in catalogues.items():
+            current = connection.execute(f'SELECT * FROM {table}').fetchall()
+            assert all(row in current for row in original), table
+        before = list(connection.iterdump())
+    original_reader = stics_import_command.read_usm_sources
+    def failing_reader(workspace, usm, plants, notes):
+        if usm.name == 'maize':
+            raise ValueError('test refusal')
+        return original_reader(workspace, usm, plants, notes)
+    monkeypatch.setattr(stics_import_command, 'read_usm_sources', failing_reader)
+    assert run(masterinput_copy, '--usm', 'maize', '--usm', 'sorghum') == 1
+    with sqlite3.connect(masterinput_copy) as connection:
+        assert list(connection.iterdump()) == before
