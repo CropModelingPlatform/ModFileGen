@@ -221,7 +221,54 @@ class Workspace:
         return {usm.name: usm for usm in self.usms}
 
     def path(self, filename: str) -> Path:
-        return self.directory / filename
+        """The file this name refers to, matched on case only if it must be.
+
+        ``usms.xml`` names ``cowpea_tec.xml`` and the file on disk is
+        ``Cowpea_tec.xml``. On Windows and on a default macOS volume those
+        are one file; on Linux they are two, so the workspace that
+        imported on the laptop it was built on was refused in the
+        container -- and one refused USM writes no workspace at all, so a
+        single letter cost the whole import. JavaSTICS has the same
+        trouble with the same file and gives up more quietly still: it
+        writes no ``fictec1.txt``, generates no ``ficini.txt`` either, and
+        STICS then reads whatever the previous USM left behind.
+
+        The exact name always wins, so nothing changes where the name is
+        right. A case-insensitive match is a fallback, and an ambiguous
+        one -- two files differing only in case, which only a
+        case-sensitive filesystem can even hold -- is left alone rather
+        than guessed at, the caller reporting the name as missing.
+        """
+        exact = self.directory / filename
+        if exact.exists():
+            return exact
+        matches = [
+            candidate for candidate in self._listing().get(
+                filename.casefold(), ())
+        ]
+        return matches[0] if len(matches) == 1 else exact
+
+    def _listing(self) -> Dict[str, Tuple[Path, ...]]:
+        """The directory's entries by folded name, read once.
+
+        Cached because ``path`` is asked for every file of every USM --
+        48 USMs naming six files each in JavaSTICS' ``example`` -- and a
+        fallback that listed the directory each time would turn a missing
+        name into a directory scan.
+        """
+        cached = self.__dict__.get("_entries")
+        if cached is None:
+            cached = {}
+            try:
+                for entry in self.directory.iterdir():
+                    cached.setdefault(entry.name.casefold(), []).append(entry)
+            except OSError:
+                cached = {}
+            cached = {name: tuple(paths) for name, paths in cached.items()}
+            # A frozen dataclass, so the cache goes in by the back door
+            # rather than making the whole thing mutable for it.
+            object.__setattr__(self, "_entries", cached)
+        return cached
 
 
 def days_in_year(year: int) -> int:

@@ -21,6 +21,14 @@ from modfilegen.Importer.SticsImporter.workspace import (
 )
 
 
+def _workspace(directory):
+    """A ``Workspace`` over ``directory``, with no USM: these ask about
+    ``path``, which is a question about the directory alone."""
+    from modfilegen.Importer.SticsImporter.workspace import Workspace
+
+    return Workspace(directory=Path(directory), version="11.0", usms=())
+
+
 def _usm(start_day, end_day, first, second):
     """The smallest ``Usm`` the date arithmetic needs: a window and its
     climate names, which is where the years come from."""
@@ -899,3 +907,51 @@ def test_a_climate_named_outside_the_window_is_still_kept():
                second="statio5j.1996")
 
     assert "statio5j.1996" in usm.climate_files
+
+
+# --- a name that only a case-sensitive filesystem gets wrong ---------------
+
+def test_a_name_that_matches_exactly_is_taken_as_given(tmp_path):
+    (tmp_path / "Cowpea_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    (tmp_path / "cowpea_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    workspace = _workspace(tmp_path)
+
+    assert workspace.path("cowpea_tec.xml").name == "cowpea_tec.xml"
+    assert workspace.path("Cowpea_tec.xml").name == "Cowpea_tec.xml"
+
+
+def test_a_name_differing_only_in_case_is_still_found(tmp_path):
+    """``usms.xml`` names ``cowpea_tec.xml`` and the file is
+    ``Cowpea_tec.xml``.
+
+    On Windows and on a default macOS volume those are one file; on Linux
+    they are two, so the workspace that imported on the laptop it was
+    built on was refused in the container -- and one refused USM writes no
+    workspace at all, so a single letter cost the whole import. The same
+    `usms.xml` names that file both ways, once per spelling, which is how
+    it went unnoticed.
+    """
+    (tmp_path / "Cowpea_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    workspace = _workspace(tmp_path)
+
+    assert workspace.path("cowpea_tec.xml").is_file()
+    assert workspace.path("cowpea_tec.xml").name == "Cowpea_tec.xml"
+
+
+def test_two_files_differing_only_in_case_are_not_guessed_between(tmp_path):
+    """Only a case-sensitive filesystem can hold both, and there is no
+    reason to prefer either: the name is reported as missing instead."""
+    (tmp_path / "COWPEA_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    (tmp_path / "Cowpea_tec.xml").write_text("<fichiertec/>", encoding="utf-8")
+    workspace = _workspace(tmp_path)
+
+    resolved = workspace.path("cowpea_tec.xml")
+    assert resolved.name == "cowpea_tec.xml"
+    assert not resolved.exists()
+
+
+def test_a_name_nothing_matches_is_returned_as_asked_for(tmp_path):
+    """So the caller reports the name the workspace used, not a guess."""
+    workspace = _workspace(tmp_path)
+
+    assert workspace.path("absent_tec.xml").name == "absent_tec.xml"

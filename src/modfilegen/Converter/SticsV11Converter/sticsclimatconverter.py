@@ -5,6 +5,28 @@ import pandas as pd
 import traceback
 from modfilegen.paths import path_parts
 
+def _forcing(value):
+    """One daily weather value, with the precision the source carries.
+
+    Every column here is a **forcing** and not a result: STICS reports its
+    own outputs to one decimal, and writing its inputs that way instead
+    rounds the measurement away. This workspace carries three columns to
+    two decimals -- a CO2 of 408.72 every day, one wind of 1.88 and one
+    minimum temperature of 23.02 -- and `.1f` wrote 408.7, 1.9 and 23.0.
+
+    Small, and not cosmetic. Compared with the `climat.txt` JavaSTICS
+    generates from the same workspace, those three values were the whole
+    of the difference, and they moved the sorghum's grain number from
+    8224.571 to 8224.660. A round trip cannot reach zero on a column it
+    rounds.
+
+    Six significant figures, which covers every value in this corpus
+    without inventing a digit, and leaves `-999.9` and a plain `0` as
+    they are -- which is what JavaSTICS writes too.
+    """
+    return format(float(value), ".6g")
+
+
 class SticsClimatConverter(Converter):
     def __init__(self):
         super().__init__()
@@ -84,14 +106,14 @@ class SticsClimatConverter(Converter):
             DA['Nmonth'].astype(str).str.rjust(3) +
             DA['NdayM'].astype(str).str.rjust(3) +
             DA['DOY'].astype(str).str.rjust(4) +
-            DA['tmin'].apply(lambda x: format(x, ".1f")).str.rjust(8) +
-            DA['tmax'].apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            DA['srad'].apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            DA['Etppm'].apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            DA['rain'].apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            DA['wind'].apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            vapeurp_values.apply(lambda x: format(x, ".1f")).str.rjust(7) +
-            co2_values.apply(lambda x: format(x, ".1f")).str.rjust(7) + '\n'
+            DA['tmin'].apply(_forcing).str.rjust(8) +
+            DA['tmax'].apply(_forcing).str.rjust(7) +
+            DA['srad'].apply(_forcing).str.rjust(7) +
+            DA['Etppm'].apply(_forcing).str.rjust(7) +
+            DA['rain'].apply(_forcing).str.rjust(7) +
+            DA['wind'].apply(_forcing).str.rjust(7) +
+            vapeurp_values.apply(_forcing).str.rjust(7) +
+            co2_values.apply(_forcing).str.rjust(7) + '\n'
         )
         
         fileContent = ''.join(lines.tolist())        
