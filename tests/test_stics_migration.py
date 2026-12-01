@@ -173,3 +173,23 @@ def test_plant_reference_resolves_in_javastics(workspace):
     migrate_workspace(source, java, out)
     assert ET.parse(out/'usms.xml').findtext('.//fplt') == 'cowpea.xml'
     assert (out/'plant/cowpea.xml').is_file()
+
+
+def test_initial_values_transfer_into_empty_template_leaves_for_both_plants():
+    def plant(dominance, values):
+        horizons = ''.join(f'<horizon nh="{i}">{v}</horizon>'
+                           for i, v in enumerate(values, 1))
+        return (f'<plante dominance="{dominance}"><lai0>{dominance}</lai0>'
+                f'<densinitial>{horizons}</densinitial></plante>')
+    source = tree(plant(1, ['0.0', '1', '2', '3', '4']) +
+                  plant(2, ['5', '0.0', '7', '8', '9']), root='initialisations')
+    template = tree(plant(1, ['0'] * 5) + plant(2, [''] * 5),
+                    root='initialisations', version='11.0')
+    template.find("plante[@dominance='2']/lai0").text = None
+    result, events = merge_xml(source, template)
+    for old, new in zip(source.findall('plante'), result.findall('plante')):
+        assert new.findtext('lai0') == old.findtext('lai0')
+        assert [n.text for n in new.findall('densinitial/horizon')] == [
+            n.text for n in old.findall('densinitial/horizon')]
+    assert len([e for e in events if e['state'] == 'transferred']) == 12
+    assert not any(e['state'] == 'dropped' for e in events)

@@ -1831,6 +1831,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Preserve initial-condition values when v11 template leaves are empty,
+  including every density horizon of the second plant; add regression tests
+  and verify all initial-condition files in the Antoine workspace.
+
 - [x] Resolve STICS migration species alias `nie` → `cowpea`, keep bare
   filenames in USM `fplt`, and resolve source plants from the workspace
   or JavaSTICS plant folder; cover these behaviors with unit tests.

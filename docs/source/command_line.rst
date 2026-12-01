@@ -622,3 +622,7 @@ This is a structural migration. Matching names do not prove equivalent
 units, definitions or simulation results between model versions. Review the
 report's defaults and dropped values, then validate the generated workspace
 with JavaSTICS v11. The command does not claim identical v10/v11 outputs.
+
+Source values also populate matching empty v11 template leaves, including
+initial density horizons for the second plant. Empty template fields do not
+suppress values provided by the source workspace.
