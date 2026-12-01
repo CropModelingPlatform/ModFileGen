@@ -1827,6 +1827,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Make the DSSAT Windows install workaround self-contained in the CI
+  workflow, with no untracked helper dependency; leave Linux/macOS release
+  sources unmodified and check all three platform branches locally.
+
 - [x] Guard the Unix-only `run_dssat` install rule in downloaded DSSAT
   release sources before CI builds; Windows runs the .exe directly and
   must not install a launcher the upstream configuration does not create.

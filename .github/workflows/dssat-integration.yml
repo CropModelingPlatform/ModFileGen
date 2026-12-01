@@ -98,9 +98,11 @@ jobs:
               "https://github.com/DSSAT/dssat-csm-os/archive/refs/tags/${tag}.zip"
             unzip -q "${RUNNER_TEMP}/${major}.zip" -d "$work"
             source_dir="$(find "$work" -maxdepth 1 -mindepth 1 -type d | head -1)"
-            # Upstream creates run_dssat only outside Windows, but installs
-            # it unconditionally. Keep its install rule Unix-only too.
-            python .github/scripts/patch_dssat_install.py "$source_dir/CMakeLists.txt"
+            # Only Windows needs this fix: upstream installs a Unix launcher
+            # that it does not generate there. Keep the patch self-contained.
+            if [ "$RUNNER_OS" = Windows ]; then
+              python -c 'import pathlib,re,sys; p=pathlib.Path(sys.argv[1]); s=p.read_text(encoding="utf-8"); s,n=re.subn(r"(?im)^install\(FILES Utilities/run_dssat\b[^)]*\)", lambda m: "if(NOT WIN32)\n"+m.group(0)+"\nendif()", s); assert n == 1, "expected exactly one run_dssat install rule"; p.write_text(s,encoding="utf-8")' "$source_dir/CMakeLists.txt"
+            fi
             cmake -G Ninja -S "$source_dir" -B "${work}/build" \
               -DCMAKE_Fortran_COMPILER="${FC:-gfortran}" \
               -DCMAKE_INSTALL_PREFIX="${DSSAT_ROOT}/${major}" \
