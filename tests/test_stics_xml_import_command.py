@@ -369,3 +369,21 @@ def test_the_cultivar_is_named_from_both_files(masterinput_copy):
 
     assert named["SugarCane_CU1"] == "R570"
     assert named["potato_CU1"] == "bintje"
+
+
+def test_long_generated_keys_are_stable_bounded_and_distinct():
+    name = 'Sorghum_intercropping_F120'
+    key = identity.operation(name, 'MF', 1, 1)
+    assert len(key) <= 30
+    assert key == identity.operation(name, 'MF', 1, 1)
+    variants = {identity.operation(n, kind, plant, number)
+                for n in (name, name + '_other')
+                for kind in ('MF', 'MI') for plant in (1, 2)
+                for number in (1, 2)}
+    assert len(variants) == 16
+    for generated in (identity.management(name * 3),
+                      identity.initial_conditions(name * 3),
+                      identity.cultivar(name * 3, 1),
+                      identity.simulation(name * 3, 2018)):
+        assert len(generated) <= 30
+    assert identity.operation('short', 'MF', 1, 1) == 'short_MF1_1'

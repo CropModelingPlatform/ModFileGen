@@ -1831,6 +1831,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Shorten overlong generated STICS import keys deterministically with
+  a hash of the full key, preserving existing short keys and distinguishing
+  operation families, plants and numbers (Antoine F120 import).
+
 - [x] Preserve initial-condition values when v11 template leaves are empty,
   including every density horizon of the second plant; add regression tests
   and verify all initial-condition files in the Antoine workspace.
