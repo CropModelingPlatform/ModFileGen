@@ -400,10 +400,10 @@ def perform(arguments, stream) -> int:
                     # Said now rather than on the next run: --cultivars
                     # would refuse this workspace, and knowing why before
                     # trying is the whole point of saying anything.
-                    one = len(short) == 1
+                    description = ('is a v10 plant file' if len(short) == 1
+                                   else 'are v10 plant files')
                     print(f"  {', '.join(sorted(short))}"
-                          f" {'is a v10 plant file' if one else 'are v10'
-                             ' plant files'} without the height formalism,"
+                          f" {description} without the height formalism,"
                           " so --cultivars would refuse this workspace;"
                           " run agriscale stics-migrate first", file=stream)
             elif short:

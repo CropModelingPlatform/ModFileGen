@@ -1036,3 +1036,12 @@ def test_a_v10_workspace_names_every_file_it_would_refuse(
     assert said.count("workspace not imported") == 2
     assert "cowpea_plt.xml" in said and "sorghum_plt.xml" in said
     assert not cultivars.exists(), "nothing written where nothing can be"
+
+
+def test_stics_import_command_supports_python_310_syntax():
+    """Our minimum Python must parse the CLI even on a Python 3.12 runner."""
+    import ast
+    import modfilegen.stics_import_command as command
+    source = Path(command.__file__)
+    ast.parse(source.read_text(encoding='utf-8'), filename=str(source),
+              feature_version=(3, 10))

@@ -1870,6 +1870,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Keep STICS import warning formatting compatible with Python 3.10/3.11;
+  add a minimum-version parser regression check and verify fixture CLI
+  generation still creates the empty 34-column SummaryOutput table.
+
 - [x] Include an empty standard SummaryOutput table in agriscale fixture
   MasterInput databases; document the schema migration, preserve clean
   export/rebuild behavior, and update the packaged selftest digest.
