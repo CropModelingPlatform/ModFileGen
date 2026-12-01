@@ -55,25 +55,39 @@ jobs:
         # DSSATPRO, which DSSAT reads into fixed-width Fortran character
         # variables: a 114-character prefix is silently truncated and the
         # run stops with rc=99, while 24 characters works. Measured, not
-        # assumed. The path itself is free -- DSSATPRO is a text file of
-        # paths, so an install is relocatable and `C:\DSSAT48` is only the
-        # default the project ships.
+        # assumed.
+        #
+        # On Windows the path is not ours to choose, which cost this job
+        # its first run. DSSATPRO is a text file of paths, so an install
+        # is relocatable -- but CMakeLists configures it only in its
+        # `ELSE(WIN32)` branch. On Windows `install(DIRECTORY Data/)`
+        # copies the shipped `DSSATPRO.v4x` verbatim, `C: \DSSAT4x` and
+        # all, whatever CMAKE_INSTALL_PREFIX says, so DSSAT went looking
+        # in a directory that did not exist and stopped with STOP 99.
+        # Windows therefore installs where that profile already points,
+        # and no file has to be rewritten afterwards.
         shell: bash
         run: |
-          root="${RUNNER_TOOL_CACHE}/dssat"
-          case "$RUNNER_OS" in
-            Windows) root="C:/d" ;;
-            *)       root="$HOME/d" ;;
-          esac
-          echo "DSSAT_ROOT=$root" >> "$GITHUB_ENV"
-          echo "MODFILEGEN_DSSAT_V47=$root/47/dscsm047$([ "$RUNNER_OS" = Windows ] && echo .exe)" >> "$GITHUB_ENV"
-          echo "MODFILEGEN_DSSAT_V48=$root/48/dscsm048$([ "$RUNNER_OS" = Windows ] && echo .exe)" >> "$GITHUB_ENV"
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            v47="C:/DSSAT47"; v48="C:/DSSAT48"; suffix=".exe"
+          else
+            v47="$HOME/d/47"; v48="$HOME/d/48"; suffix=""
+          fi
+          {
+            echo "DSSAT_V47_PREFIX=$v47"
+            echo "DSSAT_V48_PREFIX=$v48"
+            echo "MODFILEGEN_DSSAT_V47=$v47/dscsm047$suffix"
+            echo "MODFILEGEN_DSSAT_V48=$v48/dscsm048$suffix"
+          } >> "$GITHUB_ENV"
 
       - name: Cache both DSSAT builds
         id: dssat-cache
         uses: actions/cache@v4
         with:
-          path: ${{ env.DSSAT_ROOT }}
+          path: |
+            ${{ env.DSSAT_V47_PREFIX }}
+            ${{ env.DSSAT_V48_PREFIX }}
           key: dssat-ninja-gcc13-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.DSSAT_V47_TAG }}-${{ env.DSSAT_V48_TAG }}
 
       - name: Set up Fortran
@@ -90,9 +104,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for pair in "47:$DSSAT_V47_TAG" "48:$DSSAT_V48_TAG"; do
+          for pair in "47:$DSSAT_V47_TAG:$DSSAT_V47_PREFIX" \
+                      "48:$DSSAT_V48_TAG:$DSSAT_V48_PREFIX"; do
             major="${pair%%:*}"
-            tag="${pair#*:}"
+            rest="${pair#*:}"
+            tag="${rest%%:*}"
+            prefix="${rest#*:}"
             work="${RUNNER_TEMP}/dssat${major}"
             curl -sSL --retry 3 -o "${RUNNER_TEMP}/${major}.zip" \
               "https://github.com/DSSAT/dssat-csm-os/archive/refs/tags/${tag}.zip"
@@ -105,7 +122,7 @@ jobs:
             fi
             cmake -G Ninja -S "$source_dir" -B "${work}/build" \
               -DCMAKE_Fortran_COMPILER="${FC:-gfortran}" \
-              -DCMAKE_INSTALL_PREFIX="${DSSAT_ROOT}/${major}" \
+              -DCMAKE_INSTALL_PREFIX="$prefix" \
               -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
               -DCMAKE_BUILD_TYPE=Release
             cmake --build "${work}/build" --target install --config Release \
@@ -117,8 +134,12 @@ jobs:
         run: |
           python -m modfilegen.cli engines || true
           for major in 47 48; do
-            echo "--- ${DSSAT_ROOT}/${major}"
-            ls "${DSSAT_ROOT}/${major}" | head -5
+            echo "--- $prefix"
+            ls "$prefix" | head -5
+            # The profile DSSAT will actually read. When this names a
+            # directory other than $prefix, the run stops with STOP 99,
+            # and this line is what says so.
+            head -2 "$prefix"/DSSATPRO.* 2>/dev/null || true
           done
 
       - name: Run the engine tests
@@ -126,7 +147,14 @@ jobs:
         # --run-integration is what un-skips them, which is why the nine
         # matrix jobs never start an engine. -rs prints every skip reason,
         # so a job that runs nothing says why.
-        run: python -m pytest tests/ -m integration --run-integration -q -rs
+        # --basetemp puts the generated USMs inside the workspace so
+        # DSSAT's own ERROR.OUT can be collected below. pytest's default
+        # lands under the user's temp directory, out of the artifact
+        # step's reach: the first failing run had to be diagnosed by
+        # reading CMakeLists instead of by reading DSSAT.
+        run: >
+          python -m pytest tests/ -m integration --run-integration -q -rs
+          --basetemp=pytest-tmp
 
       - name: Keep DSSAT's own output on failure
         if: failure()
@@ -134,7 +162,8 @@ jobs:
         with:
           name: dssat-failure-${{ matrix.os }}
           path: |
-            **/ERROR.OUT
-            **/*.OUT
+            pytest-tmp/**/ERROR.OUT
+            pytest-tmp/**/*.OUT
+            pytest-tmp/**/*.INP
           if-no-files-found: ignore
           retention-days: 7
