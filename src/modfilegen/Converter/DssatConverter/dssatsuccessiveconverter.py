@@ -26,7 +26,7 @@ import uuid
 import pandas as pd
 from joblib import Parallel, delayed, parallel_backend
 
-from modfilegen import GlobalVariables
+from modfilegen import GlobalVariables, text_files
 from modfilegen.weather_coverage import (
     keep_rows_in_simulation_period,
     keep_simulations_with_weather,
@@ -37,7 +37,9 @@ from modfilegen.soil_repository import SoilDataRepository
 from modfilegen.output_configuration import OutputConfiguration
 from .summary_output import transform_summary_dataframe
 from . import dssatcultivarconverter, dssatsoilconverter, dssatxconverter
+from .applicability import NotApplicable
 from . import dssatweatherconverter_v2 as dssatweatherconverter
+from . import dssatrunner
 from .dssatconverter import export as prepare_sqlite_indexes
 from .dssatconverter import (
     DSSAT_DAILY_FILES,
@@ -45,6 +47,7 @@ from .dssatconverter import (
     align_sqlite_table,
     fetch_data_from_sqlite,
     transform,
+    write_file,
 )
 
 
@@ -53,16 +56,8 @@ SUMMARY_PREFIX = "Summary_"
 
 
 def batch_filename_for_version(dssat_version):
-    batch_filenames = {
-        "v47": "DSSBatch.v47",
-        "v48": "DSSBatch.v48",
-    }
-    try:
-        return batch_filenames[dssat_version]
-    except KeyError as exc:
-        raise ValueError(
-            f"Unsupported DSSAT version {dssat_version!r}; expected v47 or v48"
-        ) from exc
+    """The DSSBatch file name, from the single table in ``dssatrunner``."""
+    return dssatrunner.batch_file(dssat_version)
 
 
 @dataclass
@@ -89,6 +84,11 @@ def date_to_yydoy(value):
 def group_start_yydoy(group):
     first_start = row_start_date(group[0])
     return date_to_yydoy(first_start)
+
+
+def group_end_yydoy(group):
+    """The last configured end date of the whole sequence."""
+    return date_to_yydoy(max(row_end_date(row) for row in group))
 
 
 def row_start_date(row):
@@ -155,7 +155,16 @@ def build_successive_groups(rows):
     missing = sorted(required_columns.difference(dataframe.columns))
     if missing:
         raise ValueError(f"Missing columns in SimUnitList: {missing}")
-    return [[row] for row in dataframe.to_dict(orient="records")]
+    # Ordered by point, so that the simulations sharing one are handed to the
+    # same worker and can share its weather. A point carries as many
+    # rotations as the experiment has -- P1-P2-P3 and P1-P4-P5 are two
+    # managements of the same point -- and a weather file depends on the
+    # point and the year alone, never on the rotation. Without this order
+    # the per-worker cache below exists and never hits.
+    ordered = dataframe.sort_values(
+        ["idPoint", "idsim"], kind="stable"
+    ).to_dict(orient="records")
+    return [[row] for row in ordered]
 
 
 def validate_successive_group(group):
@@ -302,16 +311,55 @@ def season_year_offset(management):
     raise KeyError("SeasonYearOffset")
 
 
+def season_harvest_date(simunit_row, season_row, management):
+    """The harvest date DSSAT is given for one season of a rotation.
+
+    The season's window runs until the day before the next season's first
+    operation, which is right for the window but wrong as a harvest: it
+    left the crop standing for the whole interval. The fixture's peanut was
+    sown on day 150 and harvested 364 days later, and CROPGRO refused it --
+    300 flower cohorts, one per day of flowering, on a crop that never
+    matured.
+
+    ``DHarvest`` is the declared duration from sowing, so it is used as a
+    ceiling: the window end while it is shorter, sowing plus ``DHarvest``
+    when the window is longer. DSSAT needs no continuity here, since it
+    starts the next run the day after this one ends and simulates bare soil
+    until that season's own sowing.
+
+    A ``DHarvest`` of zero, or none at all, declares no duration, and the
+    window stands as before.
+    """
+    window_end = row_end_date(season_row)
+    try:
+        duration = int(management.get("DHarvest") or 0)
+    except (TypeError, ValueError):
+        return window_end
+    if duration <= 0:
+        return window_end
+    reference_day, sown = season_reference_day(management)
+    reference = julian_date(
+        int(simunit_row["StartYear"]) + season_year_offset(management),
+        reference_day,
+    )
+    if not sown:
+        # DHarvest is the fallow's harvest day of year, not a duration,
+        # so the reference already *is* the end of the season.
+        return min(window_end, reference)
+    return min(window_end, reference + timedelta(days=duration))
+
+
 def apply_successive_management_dates(sections, simunit_row, season_row, management):
     """Replace legacy standard-mode dates with successive calendar dates."""
-    planting = julian_date(
+    reference_day, sown = season_reference_day(management)
+    reference = julian_date(
         int(simunit_row["StartYear"]) + season_year_offset(management),
-        int(management["sowingdate"]),
+        reference_day,
     )
-    legacy_planting = julian_date(
-        int(season_row["StartYear"]), int(management["sowingdate"])
+    legacy_reference = julian_date(
+        int(season_row["StartYear"]), reference_day
     )
-    shift_days = (planting - legacy_planting).days
+    shift_days = (reference - legacy_reference).days
     for section in (
         "*PLANTING",
         "*IRRIGATION",
@@ -320,10 +368,13 @@ def apply_successive_management_dates(sections, simunit_row, season_row, managem
         "*TILLAGE",
     ):
         shift_section_dates(
-            sections, section, shift_days, legacy_planting.year
+            sections, section, shift_days, legacy_reference.year
         )
     # PDATE is authoritative even when a legacy writer emits an unusual value.
-    set_section_date(sections, "*PLANTING", date_to_yydoy(planting))
+    # A fallow season has no planting to be authoritative about, and its
+    # reference is its harvest day, not a sowing.
+    if sown:
+        set_section_date(sections, "*PLANTING", date_to_yydoy(reference))
 
 
 def data_lines(lines):
@@ -429,11 +480,41 @@ def successive_managements(row, master_input_connection):
     duplicated_seasons = duplicated_seasons[duplicated_seasons > 1]
     if not duplicated_seasons.empty:
         seasons = ", ".join(str(value) for value in duplicated_seasons.index)
-        raise ValueError(
-            "DSSAT successive currently supports one PlantOrder per SeasonOrder; "
-            f"management {row['idMangt']!r} has multiple plants in season(s) {seasons}"
+        raise NotApplicable(
+            "DSSAT cannot simulate an association: management "
+            f"{row['idMangt']!r} has several plants in season(s) {seasons}. "
+            "DSSAT grows one crop at a time; use STICS for intercropping."
         )
     return dataframe.to_dict(orient="records")
+
+
+def season_reference_day(management):
+    """``(day of year, it was sown)`` -- the day a season's dates count from.
+
+    Its sowing, or, for a fallow that declares no planting, the day of
+    year its harvest falls on. ``DHarvest`` carries a duration after
+    sowing for a sown season and the harvest's **own day of year** for a
+    fallow, which is the only reference such a season has; the harvest
+    writer of ``dssatxconverter`` reads the same distinction when
+    ``sowingdate`` is null.
+
+    Three places here used to do ``int(management["sowingdate"])``
+    outright, which raised ``cannot convert float NaN to integer`` on the
+    first imported rotation whose fallows have no sowing date at all --
+    ``CHWC0012.SQX``, 8 of whose 17 seasons are bare fallow. ``MSKB8901``
+    hid it: its fallows do declare a planting level.
+    """
+    sowing = management.get("sowingdate")
+    if sowing is not None and not pd.isna(sowing):
+        return int(sowing), True
+    harvest = management.get("DHarvest")
+    if harvest is None or pd.isna(harvest) or int(harvest) <= 0:
+        raise ValueError(
+            f"Season {management.get('SeasonOrder')} has neither a sowing"
+            " date nor a harvest day to count its dates from; a fallow"
+            " needs DHarvest as its own day of year"
+        )
+    return int(harvest), False
 
 
 def first_operation_offset(management, master_input_connection=None):
@@ -476,15 +557,16 @@ def first_operation_offset(management, master_input_connection=None):
 
 
 def management_first_operation_date(management, simunit_row, connection=None):
-    sowing_day = int(management["sowingdate"])
-    if not 1 <= sowing_day <= 366:
+    reference_day, sown = season_reference_day(management)
+    if not 1 <= reference_day <= 366:
         raise ValueError(
-            f"Invalid sowingdate {sowing_day} for season {management['SeasonOrder']}; "
+            f"Invalid {'sowingdate' if sown else 'DHarvest'} {reference_day}"
+            f" for season {management['SeasonOrder']}; "
             "use SeasonYearOffset for years after the first"
         )
-    sowing_year = int(simunit_row["StartYear"]) + season_year_offset(management)
-    planting = julian_date(sowing_year, sowing_day)
-    return planting + timedelta(
+    reference_year = int(simunit_row["StartYear"]) + season_year_offset(management)
+    reference = julian_date(reference_year, reference_day)
+    return reference + timedelta(
         days=first_operation_offset(management, connection)
     )
 
@@ -641,7 +723,7 @@ def season_connection(source_connection, simunit_row, management):
     return configure_season_connection(connection, simunit_row, management)
 
 
-def treatment_line(rotation, model_dictionary_connection, master_input_connection, sections):
+def treatment_line(rotation, model_dictionary_connection, master_input_connection, sections, sm=1):
     row = rotation.row
     fmt = dssatxconverter.v_fmt_treat
     flags = management_flags(row["idsim"], master_input_connection, rotation.management)
@@ -655,7 +737,10 @@ def treatment_line(rotation, model_dictionary_connection, master_input_connectio
         "FL": 1,
         "SA": 1 if section_has_data(sections, "*SOIL") else 0,
         "IC": 1 if rotation.index == 1 else 0,
-        "MP": rotation.index,
+        # Like every other pointer here, and unlike before: a fallow
+        # season declares no planting, so its *PLANTING section carries no
+        # data line and the pointer has to be 0.
+        "MP": rotation.index if section_has_data(sections, "*PLANTING") else 0,
         "MI": rotation.index
         if policy_code_enabled(flags["IrrigationPolicyCode"])
         and section_has_data(sections, "*IRRIGATION")
@@ -669,7 +754,8 @@ def treatment_line(rotation, model_dictionary_connection, master_input_connectio
         "MT": rotation.index if int(flags["NumTillOperations"]) != 0 and section_has_data(sections, "*TILLAGE") else 0,
         "ME": 0,
         "MH": rotation.index if section_has_data(sections, "*HARVEST") else 0,
-        "SM": 1,
+        # Which SIMULATION CONTROLS block governs this crop-season.
+        "SM": sm,
     }
     line = ""
     line += fmt["N"].format(values["N"])
@@ -715,6 +801,17 @@ def replace_fixed_width(line, start, end, value):
     return f"{line[:start]}{str(value):>{end - start}}{line[end:]}"
 
 
+#: Column of the first ``yyddd`` field on an automatic-management line, and
+#: of the second where there is one. Both are right-aligned on six.
+_FIRST_DATE = (14, 20)
+_SECOND_DATE = (20, 26)
+
+#: Which AUTOMATIC MANAGEMENT line each MANAGEMENT switch governs. A switch
+#: of "A" means DSSAT really uses that line, so its dates are a management
+#: decision and must be left exactly as the season produced them.
+_GOVERNED_BY = {"PLANT": "PL", "HARVS": "HA"}
+
+
 def replace_sim_control_id(line, rotation_index, nyers, sequence_start):
     line = replace_first_int(line, rotation_index)
     if re.match(r"^\s*\d+\s+GE\b", line):
@@ -723,21 +820,211 @@ def replace_sim_control_id(line, rotation_index, nyers, sequence_start):
     return line
 
 
-def merge_simulation_controls(rotations, nyers, sequence_start):
-    output = ["*SIMULATION CONTROLS"]
+def automatic_switches(body):
+    """The MANAGEMENT switches of one SIMULATION CONTROLS block.
+
+    ``@N MANAGEMENT  PLANT IRRIG FERTI RESID HARVS`` against its data line,
+    read by position, since that is how DSSAT reads it.
+    """
+    header = next(
+        (line for line in body if line.lstrip().startswith("@N MANAGEMENT")),
+        None,
+    )
+    values = next(
+        (line for line in body if re.match(r"^\s*\d+\s+MA\b", line)), None
+    )
+    if header is None or values is None:
+        return {}
+    switches = {}
+    for match in re.finditer(r"[A-Z]+", header[11:]):
+        end = match.end() + 11
+        switches[match.group(0)] = values[end - 1:end].strip()
+    return switches
+
+
+def with_inert_windows(body, sequence_start, sequence_end):
+    """The block with its *unused* automatic windows made sequence-wide.
+
+    The AUTOMATIC MANAGEMENT section is written on every level because
+    DSSAT's reader needs the structure, not because the season asked for
+    it. Each rotation generates its windows from its own dates, so two
+    seasons growing the same crop under identical controls differed on
+    those dates alone and took a block each, for nothing.
+
+    A window is only rewritten while its switch leaves it unused. Turn
+    ``PLANT`` to ``A`` and the planting window becomes a real instruction,
+    its per-season values stand, and the blocks differ again -- which is
+    then the right answer.
+    """
+    switches = automatic_switches(body)
+    rewritten = []
+    for line in body:
+        for switch, marker in _GOVERNED_BY.items():
+            if not re.match(rf"^\s*\d+\s+{marker}\b", line):
+                continue
+            if switches.get(switch) == "A":
+                break
+            if marker == "PL":
+                # Only the year moves: the window's opening and closing
+                # days are a management choice, and replacing a bound
+                # outright opened it on the simulation's start date.
+                for span in (_FIRST_DATE, _SECOND_DATE):
+                    line = replace_fixed_width(
+                        line, *span,
+                        in_the_sequence_year(line, span, sequence_start),
+                    )
+            else:
+                line = replace_fixed_width(line, *_SECOND_DATE, sequence_end)
+            break
+        rewritten.append(line)
+    return rewritten
+
+
+def in_the_sequence_year(line, span, sequence_start):
+    """The ``yyddd`` in ``span``, with the sequence's year and its own day."""
+    existing = line[span[0]:span[1]].strip()
+    if len(existing) != 5 or not existing.isdigit():
+        return existing
+    return f"{str(sequence_start)[:2]}{existing[2:]}"
+
+
+def merge_single_level_section(title, rotations, section, level_for_rotation=True, first_only=False):
+    selected = [rotation for rotation in rotations if section in rotation.sections]
+    if not selected:
+        return []
+    if first_only:
+        selected = selected[:1]
+
+    output = [selected[0].sections[section][0]]
+    seen_headers = set()
+    for rotation in selected:
+        body = split_section_body(rotation.sections[section])
+        level = rotation.index if level_for_rotation else 1
+        for line in replace_section_level(body, level):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("@"):
+                if stripped not in seen_headers:
+                    output.append(line)
+                    seen_headers.add(stripped)
+                continue
+            output.append(line)
+    return output
+
+
+def replace_fixed_width(line, start, end, value):
+    return f"{line[:start]}{str(value):>{end - start}}{line[end:]}"
+
+
+#: Column of the first ``yyddd`` field on an automatic-management line, and
+#: of the second where there is one. Both are right-aligned on six.
+_FIRST_DATE = (14, 20)
+_SECOND_DATE = (20, 26)
+
+
+def replace_sim_control_id(
+    line, rotation_index, nyers, sequence_start, sequence_end=None
+):
+    line = replace_first_int(line, rotation_index)
+    if re.match(r"^\s*\d+\s+GE\b", line):
+        line = replace_fixed_width(line, 15, 20, int(nyers))
+        line = replace_fixed_width(line, 33, 38, sequence_start)
+    elif sequence_end is None:
+        return line
+    elif re.match(r"^\s*\d+\s+PL\b", line):
+        # The automatic windows belong to the sequence, not to one of its
+        # seasons: DSSAT applies them year after year, and UFGA7803.SQX
+        # carries the same ones in both of its blocks. Each rotation
+        # generates them from its own season, which made two seasons
+        # growing the same crop under the same controls differ on dates
+        # alone -- and so take a block each, for nothing.
+        #
+        # Only the year moves. The window's opening and closing days are a
+        # management choice: replacing a bound outright would silently open
+        # the window on the simulation's start date instead.
+        for span in (_FIRST_DATE, _SECOND_DATE):
+            line = replace_fixed_width(
+                line, *span, in_the_sequence_year(line, span, sequence_start)
+            )
+    elif re.match(r"^\s*\d+\s+HA\b", line):
+        line = replace_fixed_width(line, *_SECOND_DATE, sequence_end)
+    return line
+
+
+def in_the_sequence_year(line, span, sequence_start):
+    """The ``yyddd`` in ``span``, with the sequence's year and its own day."""
+    existing = line[span[0]:span[1]].strip()
+    if len(existing) != 5 or not existing.isdigit():
+        return existing
+    return f"{str(sequence_start)[:2]}{existing[2:]}"
+
+
+def simulation_control_blocks(rotations, nyers, sequence_start, sequence_end):
+    """One block per distinct set of controls, and each rotation's number.
+
+    DSSAT numbers a whole ``SIMULATION CONTROLS`` block at once: GENERAL,
+    OPTIONS, METHODS, MANAGEMENT, OUTPUTS and AUTOMATIC MANAGEMENT all carry
+    the same number, and a treatment's ``SM`` column points at it. So two
+    crop-seasons needing one different value -- MEPHO is ``R`` for a CERES
+    maize and ``C`` or ``L`` for a CROPGRO peanut -- need two blocks.
+
+    DSSAT's own UFGA7803.SQX does exactly this: four treatments, two blocks,
+    soybean and dry bean sharing the first and both fallows the second. So
+    blocks are shared by whatever matches, which is why these are grouped
+    rather than emitted one per rotation.
+
+    Blocks are compared as they will be *written*, not as they were
+    generated: emission rewrites the block number, and NYERS and SDATE on
+    the GENERAL line, so every rotation carries its own start date in the
+    source and all three differed on a field about to be overwritten. The
+    first attempt at this grouped nothing for exactly that reason.
+    """
+    blocks = []
+    numbers = {}
     for rotation in rotations:
         section = rotation.sections.get("*SIMULATION")
         if not section:
-            raise ValueError(f"Missing *SIMULATION CONTROLS for {rotation.row['idsim']}")
-        for line in split_section_body(section):
-            if not line.strip():
-                continue
-            output.append(replace_sim_control_id(line, rotation.index, nyers, sequence_start))
+            raise ValueError(
+                f"Missing *SIMULATION CONTROLS for {rotation.row['idsim']}"
+            )
+        body = with_inert_windows(
+            [line for line in split_section_body(section) if line.strip()],
+            sequence_start,
+            sequence_end,
+        )
+        signature = tuple(
+            replace_sim_control_id(line, 0, nyers, sequence_start)
+            for line in body
+        )
+        for number, (known, _) in enumerate(blocks, start=1):
+            if known == signature:
+                numbers[rotation.index] = number
+                break
+        else:
+            blocks.append((signature, body))
+            numbers[rotation.index] = len(blocks)
+    return [body for _, body in blocks], numbers
+
+
+def merge_simulation_controls(rotations, nyers, sequence_start, sequence_end):
+    blocks, _ = simulation_control_blocks(
+        rotations, nyers, sequence_start, sequence_end
+    )
+    output = ["*SIMULATION CONTROLS"]
+    for number, body in enumerate(blocks, start=1):
+        for line in body:
+            output.append(
+                replace_sim_control_id(line, number, nyers, sequence_start)
+            )
         output.append("")
     return output
 
 
-def build_sequence_file(rotations, model_dictionary_connection, master_input_connection, nyers, sequence_start):
+def build_sequence_file(
+    rotations, model_dictionary_connection, master_input_connection, nyers,
+    sequence_start, sequence_end,
+):
     first_sections = rotations[0].sections
     lines = [f"*EXP.DETAILS: {safe_group_id([rotations[0].row])} DSSAT SEQUENCE", ""]
 
@@ -747,8 +1034,16 @@ def build_sequence_file(rotations, model_dictionary_connection, master_input_con
 
     lines.append("*TREATMENTS                        -------------FACTOR LEVELS------------")
     lines.append("@N R O C TNAME.................... CU FL SA IC MP MI MF MR MC MT ME MH SM")
+    # Grouped before the treatments are written: SM has to name the block
+    # this crop-season's controls ended up in.
+    _, sm_numbers = simulation_control_blocks(
+        rotations, nyers, sequence_start, sequence_end
+    )
     for rotation in rotations:
-        lines.append(treatment_line(rotation, model_dictionary_connection, master_input_connection, rotation.sections))
+        lines.append(treatment_line(
+            rotation, model_dictionary_connection, master_input_connection,
+            rotation.sections, sm_numbers[rotation.index],
+        ))
     lines.append("")
 
     for section in ("*CULTIVARS",):
@@ -773,7 +1068,9 @@ def build_sequence_file(rotations, model_dictionary_connection, master_input_con
             lines.extend(merged)
             lines.append("")
 
-    lines.extend(merge_simulation_controls(rotations[:1], nyers, sequence_start))
+    lines.extend(
+        merge_simulation_controls(rotations, nyers, sequence_start, sequence_end)
+    )
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -835,12 +1132,19 @@ def generate_rotation_input(
         context["dailyoutput"],
         context["dssat_version"],
         context["parameter_resolver"],
+        # The season is what distinguishes one crop of a rotation from the
+        # next, and so which overrides apply. It comes from the management,
+        # not from season_row: that one is a copy of the SimUnitList row and
+        # carries no SeasonOrder at all.
+        management.get("SeasonOrder", 1),
+        management.get("PlantOrder", 1),
     )
 
     sections = parse_sections(read_generated_xfile(single_dir))
     apply_successive_management_dates(sections, row, season_row, management)
     set_section_date(
-        sections, "*HARVEST", date_to_yydoy(row_end_date(season_row))
+        sections, "*HARVEST",
+        date_to_yydoy(season_harvest_date(row, season_row, management)),
     )
     generated_xfile_path(single_dir).write_text(render_sections(sections))
     return RotationInput(
@@ -886,13 +1190,21 @@ def generate_successive_rotations(group, context, sequence_dir):
         season_database.close()
 
 
-def create_context(mi, md, directory_path, pltfolder, dt, dailyoutput, dssat_version="v47"):
+def create_context(
+    mi, md, directory_path, pltfolder, dt, dailyoutput, dssat_version="v47",
+    dssat_executable=None, albedo_strategy="measured",
+):
     return {
         "directory_path": directory_path,
         "pltfolder": pltfolder,
         "dt": dt,
         "dailyoutput": dailyoutput,
         "dssat_version": dssat_version,
+        "albedo_strategy": albedo_strategy,
+        # Resolved in main(): GlobalVariables does not cross into a loky
+        # worker, so a worker that looked it up itself would always get the
+        # default.
+        "dssat_executable": dssat_executable,
         "master_input_connection": sqlite3.connect(mi),
         "model_dictionary_connection": sqlite3.connect(md),
     }
@@ -902,13 +1214,39 @@ def prefetch_soil_services(context, rows, coordinate_resolver):
     """Read soils, their DSSAT parameters and coordinates once for ``rows``."""
     soil_ids = {row["idsoil"] for row in rows}
     connection = context["master_input_connection"]
-    context["soil_repository"] = SoilDataRepository(connection)
+    context["soil_repository"] = SoilDataRepository(
+        connection, albedo_strategy=context.get("albedo_strategy", "measured"))
     context["soil_repository"].prefetch(soil_ids)
     context["parameter_resolver"] = ParameterResolver(
         context["model_dictionary_connection"], connection
     )
     context["parameter_resolver"].prefetch(
         "dssat", dssatsoilconverter.PARAMETER_TABLES, soil_ids
+    )
+    # Per-crop-season overrides of the simulation controls. Prefetched here,
+    # with the soils, because a worker re-imports the package and would see
+    # only the model defaults.
+    context["parameter_resolver"].prefetch_management(
+        "dssat",
+        dssatxconverter.OVERRIDABLE_TABLES,
+        {row["idMangt"] for row in rows},
+    )
+    # The weather station parameters of each point, so a
+    # PointParameterOverrides row reaches the .WTH header. Prefetched here
+    # with the rest: a worker re-imports the package and sees only the
+    # dictionary defaults.
+    context["parameter_resolver"].prefetch_point(
+        "dssat",
+        [dssatweatherconverter.WEATHER_SITE_TABLE],
+        {row["idPoint"] for row in rows},
+    )
+    # Per-irrigation and per-idIni overrides, from the same parent process.
+    # Skipped at no cost when their tables are empty, which is the usual
+    # case, so the parallel path pays two trivial queries per group.
+    dssatxconverter.prefetch_operation_levels(
+        context["parameter_resolver"],
+        connection,
+        {row["idMangt"] for row in rows},
     )
     coordinate_resolver.prefetch({row["idPoint"] for row in rows})
     context["coordinate_resolver"] = coordinate_resolver
@@ -952,46 +1290,96 @@ def raise_on_dssat_error(usmdir, args):
         raise subprocess.CalledProcessError(99, args)
 
 
-def run_dssat_q(usmdir, output_dir, summary_id, dssat_version="v47"):
-    script = Path(__file__).with_name("dssatrun_successive.sh")
-    args = ["bash", str(script), usmdir, output_dir, summary_id, dssat_version]
-    result = subprocess.run(
-        args,
-        stdout=subprocess.DEVNULL,
-        stderr=sys.stderr,
-        check=True,
-        text=True,
-        timeout=600,
+def run_dssat_q(usmdir, output_dir, summary_id, dssat_version="v47", executable=None):
+    """Sequence mode: the whole rotation chains inside one DSSAT run."""
+    result = dssatrunner.run_sequence(
+        usmdir, output_dir, summary_id, dssat_version, executable=executable
     )
-    raise_on_dssat_error(usmdir, args)
+    raise_on_dssat_error(usmdir, result.args)
     return result
 
 
-def run_dssat_b(usmdir, output_dir, dt, dssat_version="v47"):
-    script = Path(__file__).with_name("dssatrun.sh")
-    args = ["bash", str(script), usmdir, output_dir, str(dt), "0", dssat_version]
-    result = subprocess.run(
-        args,
-        stdout=subprocess.DEVNULL,
-        stderr=sys.stderr,
+def run_dssat_b(usmdir, output_dir, dt, dssat_version="v47", executable=None):
+    """Batch mode for a group of a single simulation.
+
+    ``summary_id`` is left to its default, the USM directory name, which is
+    what ``basename "$USM_DIR"`` gave the shell script; process_single_row
+    then reads Summary_<group_id>.OUT.
+    """
+    result = dssatrunner.run_batch(
+        usmdir,
+        output_dir,
+        dt,
+        dailyoutput=0,
+        dssat_version=dssat_version,
+        executable=executable,
         check=True,
-        text=True,
-        timeout=300,
+        stderr=sys.stderr,
     )
-    raise_on_dssat_error(usmdir, args)
+    raise_on_dssat_error(usmdir, result.args)
     return result
+
+
+#: Weather already generated in this worker, as ``{year: file content}``
+#: for one point. A file's content depends on the point and the year alone,
+#: so every rotation of a point writes the same bytes under its own name.
+#:
+#: Module level on purpose: a loky worker keeps its process across tasks, so
+#: this survives from one group to the next, while nothing crosses between
+#: workers -- which is why the groups are ordered by point. Only one point is
+#: held, and changing point drops it, so the cache cannot grow with the
+#: database.
+_WEATHER_BY_YEAR = {}
+_WEATHER_POINT = None
+
+
+def cached_weather(point, years):
+    """The cached content for ``years``, or None if any year is missing."""
+    if _WEATHER_POINT != point:
+        return None
+    if any(year not in _WEATHER_BY_YEAR for year in years):
+        return None
+    return {year: _WEATHER_BY_YEAR[year] for year in years}
+
+
+def remember_weather(point, years, generated):
+    """Keep what was just generated, dropping another point's."""
+    global _WEATHER_POINT
+    if _WEATHER_POINT != point:
+        _WEATHER_BY_YEAR.clear()
+        _WEATHER_POINT = point
+    for name, content in generated.items():
+        # The name is "<station><yy>01.WTH"; match its yy back to the year
+        # asked for, which is unambiguous inside one sequence.
+        matched = [year for year in years if str(year)[2:4] == name[4:6]]
+        if len(matched) == 1:
+            _WEATHER_BY_YEAR[matched[0]] = content
 
 
 def export_grouped_weather(group, context, sequence_dir):
     row = group[0]
     years = sequence_weather_years(group)
+    point = str(row["idPoint"])
+    station = str(row["idMangt"])[:4].upper()
+
+    reused = cached_weather(point, years)
+    if reused is not None:
+        # Same point, same years: the same bytes under this rotation's name.
+        for year, content in reused.items():
+            write_file(
+                sequence_dir, f"{station}{str(year)[2:4]}01.WTH", content
+            )
+        return
+
     generated = dssatweatherconverter.DssatweatherConverter().export_years(
         simulation_path(context["directory_path"], row),
         context["model_dictionary_connection"],
         context["master_input_connection"],
         sequence_dir,
         years=years,
+        parameter_resolver=context["parameter_resolver"],
     )
+    remember_weather(point, years, generated)
     if len(generated) != len(years):
         raise RuntimeError(
             f"Expected {len(years)} DSSAT weather files for years {years}, "
@@ -999,8 +1387,26 @@ def export_grouped_weather(group, context, sequence_dir):
         )
 
 
+def sown_after_the_simulation(record, row):
+    """Whether this run was sown past the end of its declared simulation.
+
+    ``PDAT`` is the planting date DSSAT reports, as ``YYYYDDD``. A row with
+    no declared end, or a summary with no ``PDAT``, cannot be judged and is
+    kept: refusing what cannot be measured would lose real seasons.
+    """
+    try:
+        planting = int(float(record.get("PDAT", 0)))
+        end_year = int(row["EndYear"])
+        end_day = int(row["EndDay"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if planting <= 0:
+        return False
+    return planting > end_year * 1000 + end_day
+
+
 def transform_sequence(summary_path, rotations, coordinates=None):
-    with open(summary_path, "r") as handle:
+    with open(summary_path, "r", **text_files.READ_ENGINE) as handle:
         lines = handle.readlines()
     if len(lines) < 5:
         return pd.DataFrame()
@@ -1041,6 +1447,15 @@ def transform_sequence(summary_path, rotations, coordinates=None):
             if repeated_single_rotation
             else int(rotation.management["SeasonOrder"])
         )
+        if sown_after_the_simulation(record, row):
+            # DSSAT cycles the treatment list until its NYERS interval runs
+            # out, and NYERS is a whole number of years counted from the
+            # start day, so slack after the last declared harvest cannot be
+            # avoided -- 133 days on the fixture's rotation. A cycle that
+            # sows beyond the simulation's own end was not asked for. One
+            # that sows inside it was: a single-season management is meant
+            # to repeat over the period.
+            continue
         sdat = int(record.get("SDAT", 0))
         record["time"] = sdat // 1000 if sdat > 0 else None
         record["lat"] = coordinates.latitude if coordinates else None
@@ -1082,7 +1497,7 @@ def read_sequence_daily(sequence_dir, idsim, simulation=None):
 
 def read_sequence_daily_file(file_path, source):
     """Read a sequence output whose columns may change between crops."""
-    with open(file_path, "r") as output_stream:
+    with open(file_path, "r", **text_files.READ_ENGINE) as output_stream:
         lines = output_stream.readlines()
 
     columns = None
@@ -1194,7 +1609,10 @@ def process_single_row(row, context, directory_path, sequence_dir):
         context["dssat_version"],
         context["parameter_resolver"],
     )
-    run_dssat_b(sequence_dir, directory_path, context["dt"], context["dssat_version"])
+    run_dssat_b(
+        sequence_dir, directory_path, context["dt"], context["dssat_version"],
+        executable=context["dssat_executable"],
+    )
     summary = os.path.join(directory_path, f"Summary_{row['idsim']}.OUT")
     if not os.path.exists(summary):
         print(f"Summary file {summary} not found.", flush=True)
@@ -1207,7 +1625,7 @@ def process_single_row(row, context, directory_path, sequence_dir):
 
 def process_successive_group(
     group, mi, md, directory_path, temp_dir, pltfolder, dt, dailyoutput,
-    dssat_version="v47"
+    dssat_version="v47", dssat_executable=None, albedo_strategy="measured",
 ):
     validate_successive_group(group)
     group_id = safe_group_id(group)
@@ -1216,7 +1634,10 @@ def process_successive_group(
     Path(sequence_dir).mkdir(parents=True, exist_ok=True)
     print(f"Processing DSSAT successive group {group_key(group)} with {len(group)} simulation(s)", flush=True)
 
-    context = create_context(mi, md, directory_path, pltfolder, dt, dailyoutput, dssat_version)
+    context = create_context(
+        mi, md, directory_path, pltfolder, dt, dailyoutput, dssat_version,
+        dssat_executable, albedo_strategy,
+    )
     try:
         coordinate_resolver = CoordinateResolver(context["master_input_connection"])
         prefetch_soil_services(context, group, coordinate_resolver)
@@ -1227,6 +1648,7 @@ def process_successive_group(
         nyers = dssat_sequence_years(group)
         rotations = generate_successive_rotations(group, context, sequence_dir)
         sequence_start = group_start_yydoy(group)
+        sequence_end = group_end_yydoy(group)
         Path(sequence_dir, SEQ_FILE_NAME).write_text(
             build_sequence_file(
                 rotations,
@@ -1234,6 +1656,7 @@ def process_successive_group(
                 context["master_input_connection"],
                 nyers,
                 sequence_start,
+                sequence_end,
             )
         )
         Path(sequence_dir, batch_filename_for_version(dssat_version)).write_text(
@@ -1241,7 +1664,10 @@ def process_successive_group(
         )
         #remove_rotation_workdirs(sequence_dir, rotations)
 
-        run_dssat_q(sequence_dir, directory_path, group_id, dssat_version)
+        run_dssat_q(
+            sequence_dir, directory_path, group_id, dssat_version,
+            executable=context["dssat_executable"],
+        )
         summary = os.path.join(directory_path, f"{SUMMARY_PREFIX}{group_id}.OUT")
         if not os.path.exists(summary):
             print(f"Summary file {summary} not found.", flush=True)
@@ -1256,6 +1682,13 @@ def process_successive_group(
         if dt == 1:
             os.remove(summary)
         return dataframe, daily
+    except NotApplicable as reason:
+        # Outside DSSAT's domain, not a defect. Raising left the Parallel
+        # call dead on the first association, so a database holding one
+        # intercrop produced nothing at all -- not even the rotations DSSAT
+        # runs perfectly well. Declining this group lets the others through.
+        print(f"Skipping {group_key(group)}: {reason}", flush=True)
+        return pd.DataFrame(), pd.DataFrame()
     except subprocess.CalledProcessError as error:
         print(f"DSSAT failed with return code {error.returncode} for group {group_key(group)}", flush=True)
         traceback.print_exc()
@@ -1280,6 +1713,8 @@ def main():
     dailyoutput = int(GlobalVariables.get("dailyoutput", 0))
     dssat_version = GlobalVariables.get("dssat_version", "v47")
     batch_filename_for_version(dssat_version)
+    dssat_executable = dssatrunner.resolve_executable(dssat_version)
+    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
     temp_dir = GlobalVariables.get("tempDir") or os.path.join(directory_path, "temp_dssat_successive")
 
     if not mi or not md:
@@ -1317,6 +1752,8 @@ def main():
                     dt,
                     dailyoutput,
                     dssat_version,
+                    dssat_executable,
+                    albedo_strategy,
                 )
                 for group in groups
             )

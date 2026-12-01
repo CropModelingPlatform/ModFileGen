@@ -1,110 +1,101 @@
-#!/usr/bin/env python3
+"""APSIM converter: the ``export()`` index contract and chunking.
+
+``export(MasterInput, ModelDictionary)`` does not convert anything: it opens
+both databases, switches MasterInput to WAL and creates the indexes the
+conversion queries rely on. Because it writes to its input, it is given
+private copies here.
+
+The end-to-end workflow (``main()`` with ``apsim_path=None``) is covered by
+``test_apsim_main.py``.
 """
-Test script for APSIM Converter
 
-This script tests the complete APSIM conversion workflow.
-"""
+import shutil
+import sqlite3
 
-import sys
-import os
+from modfilegen.Converter.ApsimConverter import export
+from modfilegen.Converter.ApsimConverter.apsimconverter import (
+    chunk_data,
+    fetch_data_from_sqlite,
+)
 
-# Add parent directory to path
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+APSIM_INDEXES = {
+    "idx_idsim",
+    "idx_idPoint_year",
+    "idx_idPoint",
+    "idx_idMangt",
+    "idx_idsoil",
+    "idx_cultivars",
+}
 
-from Converter.ApsimConverter import export
+
+# Indexes STICS and DSSAT create but APSIM does not.
+NOT_APSIM_INDEXES = {
+    "idx_idCoord",
+    "idx_idsoill",
+    "idx_idsoiltl",
+    "idx_idoption",
+    "idx_cultopt",
+    "idx_cultoptspec",
+    "idx_orga",
+    "idx_orga_res",
+    "idx_res",
+}
 
 
-def test_apsim_converter():
-    """Test APSIM converter with real database."""
-    
-    print("=" * 70)
-    print("TESTING APSIM CONVERTER - COMPLETE WORKFLOW")
-    print("=" * 70)
-    
-    # Paths to test databases
-    master_input = "/mnt/d/Mes Donnees/TCMP/github/ModFileGen/tests/data/MasterInput_bon_test.db"
-    model_dict = "/mnt/d/Mes Donnees/TCMP/github/ModFileGen/tests/data/ModelDictionary.db"
-    output_dir = "/mnt/d/Mes Donnees/TCMP/github/ModFileGen/src/modfilegen/Converter/ApsimConverter/test_output"
-    
-    # Note: APSIM executable path is optional
-    # If not provided, only files will be generated (no execution)
-    apsim_exe = None  # Set to actual path if you want to run APSIM
-    # Example: apsim_exe = "/opt/APSIM/bin/Models"
-    
-    print(f"\nTest configuration:")
-    print(f"  MasterInput: {master_input}")
-    print(f"  ModelDictionary: {model_dict}")
-    print(f"  Output directory: {output_dir}")
-    print(f"  APSIM executable: {apsim_exe if apsim_exe else 'Not provided (file generation only)'}")
-    
-    # Check if databases exist
-    if not os.path.exists(master_input):
-        print(f"\n❌ ERROR: MasterInput database not found: {master_input}")
-        return False
-    
-    if not os.path.exists(model_dict):
-        print(f"\n❌ ERROR: ModelDictionary database not found: {model_dict}")
-        return False
-    
-    # Create output directory
-    os.makedirs(output_dir, exist_ok=True)
-    
+def test_export_creates_the_query_indexes(
+    masterinput_copy, modelsdictionary_db, tmp_path, drop_indexes, index_names
+):
+    """The indexes are dropped first: the fixture schema already declares them."""
+    model_dictionary = shutil.copy2(
+        modelsdictionary_db, tmp_path / "ModelsDictionary.db"
+    )
+    drop_indexes(masterinput_copy, APSIM_INDEXES | NOT_APSIM_INDEXES)
+
+    export(str(masterinput_copy), str(model_dictionary))
+
+    assert APSIM_INDEXES <= set(index_names(masterinput_copy))
+
+    connection = sqlite3.connect(masterinput_copy)
     try:
-        print("\n🚀 Starting APSIM conversion workflow...")
-        
-        # Run the converter
-        results = export(
-            MasterInput=master_input,
-            ModelDictionary=model_dict,
-            directoryPath=output_dir,
-            apsim_path=apsim_exe,
-            delete_temp=0  # Keep all files for inspection
-        )
-        
-        # Check results
-        if results is not None and not results.empty:
-            print(f"\n✓ SUCCESS: Processed {len(results)} simulations")
-            print(f"\nFirst few results:")
-            print(results.head())
-            return True
-        else:
-            # Even if no results (APSIM not run), check if files were created
-            print(f"\n✓ File generation completed")
-            print(f"   Check output directory: {output_dir}")
-            
-            # List generated files
-            generated_files = []
-            for root, dirs, files in os.walk(output_dir):
-                for file in files:
-                    if file.endswith(('.met', '.apsimx', '.json')):
-                        generated_files.append(os.path.join(root, file))
-            
-            if generated_files:
-                print(f"\n✓ Generated {len(generated_files)} APSIM files:")
-                for f in generated_files[:10]:  # Show first 10
-                    print(f"   - {f}")
-                if len(generated_files) > 10:
-                    print(f"   ... and {len(generated_files) - 10} more")
-                return True
-            else:
-                print("\n⚠ WARNING: No files were generated")
-                return False
-                
-    except Exception as e:
-        print(f"\n❌ ERROR: {e}")
-        import traceback
-        traceback.print_exc()
-        return False
+        journal = connection.execute("PRAGMA journal_mode").fetchone()[0]
+    finally:
+        connection.close()
+    assert journal.lower() == "wal"
 
 
-if __name__ == '__main__':
-    success = test_apsim_converter()
-    
-    print("\n" + "=" * 70)
-    if success:
-        print("✓ TEST PASSED")
-    else:
-        print("❌ TEST FAILED")
-    print("=" * 70)
-    
-    sys.exit(0 if success else 1)
+def test_export_creates_fewer_indexes_than_stics_and_dssat(
+    masterinput_copy, modelsdictionary_db, tmp_path, drop_indexes, index_names
+):
+    """APSIM queries less of MasterInput, so it restores a smaller index set."""
+    model_dictionary = shutil.copy2(
+        modelsdictionary_db, tmp_path / "ModelsDictionary.db"
+    )
+    drop_indexes(masterinput_copy, APSIM_INDEXES | NOT_APSIM_INDEXES)
+
+    export(str(masterinput_copy), str(model_dictionary))
+
+    assert not NOT_APSIM_INDEXES & set(index_names(masterinput_copy))
+
+
+def test_fetch_data_from_sqlite_returns_every_simulation(masterinput_db):
+    rows = fetch_data_from_sqlite(str(masterinput_db))
+
+    connection = sqlite3.connect(f"file:{masterinput_db}?mode=ro", uri=True)
+    try:
+        expected = connection.execute("SELECT COUNT(*) FROM SimUnitList").fetchone()[0]
+    finally:
+        connection.close()
+
+    assert rows
+    assert len(rows) == expected
+    assert {"idsim", "idMangt", "idsoil"} <= set(rows[0])
+
+
+def test_chunk_data_keeps_every_simulation_exactly_once(masterinput_db):
+    rows = fetch_data_from_sqlite(str(masterinput_db))
+
+    chunks = chunk_data(rows, parts=1, chunk_size=2)
+
+    assert len(chunks) == 2
+    flattened = [row["idsim"] for chunk in chunks for row in chunk]
+    assert sorted(flattened) == sorted(row["idsim"] for row in rows)

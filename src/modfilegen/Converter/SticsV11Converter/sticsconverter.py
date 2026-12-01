@@ -1,6 +1,7 @@
 from modfilegen import GlobalVariables
 from modfilegen.weather_coverage import keep_simulations_with_weather
 from modfilegen.coordinate_resolver import CoordinateResolver
+from modfilegen import text_files
 from modfilegen.converter import Converter
 from modfilegen.parameter_resolver import ParameterResolver
 from modfilegen.soil_repository import SoilDataRepository
@@ -9,6 +10,7 @@ from modfilegen.output_configuration import OutputConfiguration
 from . import sticstempoparv6converter, sticsficiniconverter, sticsnewtravailconverter, sticsparamsolconverter
 from . import sticstempoparconverter, sticsclimatconverter, sticsfictec1converter
 from . import sticsstationconverter, sticsficplt1converter
+from . import sticsrunner
 import subprocess
 import os
 import sqlite3
@@ -32,11 +34,11 @@ PROFILE_OUTPUT_TABLE = "SticsProfile"
 
 def remove_comma(f):
     try:
-        with open(f, "r") as fil:
+        with open(f, "r", **text_files.READ_ENGINE) as fil:
             cod =fil.readlines()
         if cod[-1].endswith(";\n"):
             cod[-1] = cod[-1].replace(";\n", "\n")
-        with open(f, "w") as fil:
+        with open(f, "w", **text_files.WRITE) as fil:
             fil.writelines(cod)
     except Exception as e:
         print(f"Error removing comma in file {f}: {e}")
@@ -92,7 +94,7 @@ def collect_daily_outputs(directory_path, key, idsim, season_order, is_mixed_cro
 
 def create_df_profile(profile_file, idsim, season_order=1, plant_role=""):
     """Convert one STICS v11 profile matrix to normalized long form."""
-    with open(profile_file, "r") as profile_stream:
+    with open(profile_file, "r", **text_files.READ_ENGINE) as profile_stream:
         variable = profile_stream.readline().strip()
         header = profile_stream.readline().split()
     if len(header) < 2 or header[0].lower() != "cm":
@@ -326,7 +328,14 @@ def common_tempopar(ModelDictionary):
     fileContent += format_stics_data(DT, "codefrmur")
     fileContent += format_stics_data(DT, "codemicheur")
     fileContent += format_stics_data(DT, "codeoutscient")
-    fileContent += format_stics_data(DT, "codeseprapport")
+    # codeseprapport is forced to 2, which makes STICS separate the report
+    # columns with separateurrapport (';'), the separator create_df_summary
+    # and create_df_daily read the reports with. ModelsDictionary still
+    # carries 1, and sticsrun.sh used to patch the generated file at run time
+    # with a GNU-only `sed -i -z`. Generating the right value instead drops
+    # both the shell dependency and one rewrite of tempopar.sti per
+    # simulation.
+    fileContent += "codeseprapport\n2\n"
     fileContent += format_stics_data(DT, "separateurrapport")
     fileContent += format_stics_data(DT, "codesensibilite")
     fileContent += format_stics_data(DT, "codesnow")
@@ -902,7 +911,7 @@ def format_stics_data(row, champ, precision=5, field_it=0):
 
 def write_file(directory, filename, content):
     try:
-        with open(os.path.join(directory, filename), "w") as f:
+        with open(os.path.join(directory, filename), "w", **text_files.WRITE) as f:
             f.write(content)
     except Exception as e:
         print(f"Error writing file {filename} in {directory}: {e}")
@@ -911,6 +920,10 @@ def process_chunk(*args):
     chunk, mi, md, tpv6,tppar, directoryPath,pltfolder, rap, var, prof, dt, tempDir, *options = args
     dailyoutput = int(options[0]) if options else 0
     q0_strategy = options[1] if len(options) > 1 else "default"
+    # Resolved in main(): GlobalVariables does not cross into a loky worker,
+    # so a worker that looked it up itself would always get the default.
+    stics_executable = options[2] if len(options) > 2 else None
+    albedo_strategy = options[3] if len(options) > 3 else "measured"
     dataframes = []
     # Apply series of functions to each row in the chunk
     weathertable = {}
@@ -943,7 +956,8 @@ def process_chunk(*args):
         "sticsv11", {"station"},
         {row["idPoint"] for row in chunk if row["idPoint"] is not None},
     )
-    soil_repository = SoilDataRepository(MasterInput_Connection)
+    soil_repository = SoilDataRepository(
+        MasterInput_Connection, albedo_strategy=albedo_strategy)
     soil_repository.prefetch(soil_ids)
     irrigation_repository = IrrigationRepository(MasterInput_Connection)
     irrigation_repository.prefetch_managements(
@@ -1087,11 +1101,10 @@ def process_chunk(*args):
             del ficplt1converter  # Free converter
 
             # run stics
-            bs = os.path.join(Path(__file__).parent, "sticsrun.sh")
             try:
-                result = subprocess.run(
-                    ["bash", bs, usmdir, directoryPath, str(dt), str(dailyoutput)],
-                    capture_output=True, check=True, text=True, timeout=180,
+                result = sticsrunner.run_stics(
+                    usmdir, directoryPath, dt, dailyoutput,
+                    executable=stics_executable,
                 )
             except subprocess.TimeoutExpired as e:
                 print(f"⏰ STICS run timed out for {usmdir}. Killing...")
@@ -1272,6 +1285,7 @@ def _main_standard(simulations=None):
     dt = GlobalVariables.get("dt", 1)
     dailyoutput = int(GlobalVariables.get("dailyoutput", 0))
     q0_strategy = GlobalVariables.get("sticsv11Q0Strategy", "default")
+    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
     parts = GlobalVariables.get("parts", 1)
     tempDir = GlobalVariables.get("tempDir")
     package = GlobalVariables.get("package")
@@ -1289,13 +1303,13 @@ def _main_standard(simulations=None):
         prof = common_prof()
     else:
         rapfile = os.path.join(stics_params, "rap.mod")
-        with open(rapfile, "r") as f:
+        with open(rapfile, "r", **text_files.READ) as f:
             rap = f.read()
         varfile = os.path.join(stics_params, "var.mod")
-        with open(varfile, "r") as f:
+        with open(varfile, "r", **text_files.READ) as f:
             var = f.read()
         proffile = os.path.join(stics_params, "prof.mod")
-        with open(proffile, "r") as f:
+        with open(proffile, "r", **text_files.READ) as f:
             prof = f.read()
     export(mi, md)
 
@@ -1314,9 +1328,11 @@ def _main_standard(simulations=None):
     del data  # Free original data list after chunking
     # Create a Pool of worker processes
     import uuid
+    stics_executable = sticsrunner.resolve_executable()
     args_list = [
         (chunk, mi, md, tpv6, tppar, directoryPath, pltfolder, rap, var, prof,
-         dt, tempDir, dailyoutput, q0_strategy)
+         dt, tempDir, dailyoutput, q0_strategy, stics_executable,
+         albedo_strategy)
         for chunk in chunks
     ]
     del chunks  # Free chunks list after creating args_list
@@ -1732,11 +1748,11 @@ def main():
 
     stics_params = os.path.join(package, "data", "stics_params")
     if os.path.exists(stics_params):
-        with open(os.path.join(stics_params, "rap.mod")) as stream:
+        with open(os.path.join(stics_params, "rap.mod"), **text_files.READ) as stream:
             rap = stream.read()
-        with open(os.path.join(stics_params, "var.mod")) as stream:
+        with open(os.path.join(stics_params, "var.mod"), **text_files.READ) as stream:
             var = stream.read()
-        with open(os.path.join(stics_params, "prof.mod")) as stream:
+        with open(os.path.join(stics_params, "prof.mod"), **text_files.READ) as stream:
             prof = stream.read()
     else:
         rap, var, prof = common_rap(), common_var(), common_prof()

@@ -11,7 +11,8 @@ Author: ModFileGen Team
 Date: 2024-2026
 """
 
-from modfilegen import GlobalVariables
+from modfilegen import text_files
+from modfilegen import GlobalVariables, engines
 from modfilegen.weather_coverage import keep_simulations_with_weather
 from modfilegen.converter import Converter
 from modfilegen.soil_repository import SoilDataRepository
@@ -133,7 +134,7 @@ def write_file(directory, filename, content):
     """Write content to file."""
     try:
         os.makedirs(directory, exist_ok=True)
-        with open(os.path.join(directory, filename), "w") as f:
+        with open(os.path.join(directory, filename), "w", **text_files.WRITE) as f:
             f.write(content)
     except Exception as e:
         print(f"Error writing file {filename}: {e}")
@@ -155,7 +156,10 @@ def process_chunk(*args):
     Returns:
         DataFrame with simulation results
     """
-    chunk, mi, md, directoryPath, apsim_path, dt, template_apsimx = args
+    chunk, mi, md, directoryPath, apsim_path, dt, template_apsimx, *options = args
+    # Resolved in main(): GlobalVariables does not cross into a loky
+    # worker, so a worker that looked it up would always get the default.
+    albedo_strategy = options[0] if options else "measured"
     dataframes = []
     
     # Cache for weather and soil data to avoid regeneration
@@ -168,7 +172,8 @@ def process_chunk(*args):
     ModelDictionary_Connection = sqlite3.connect(md)
     MasterInput_Connection = sqlite3.connect(mi)
     
-    soil_repository = SoilDataRepository(MasterInput_Connection)
+    soil_repository = SoilDataRepository(
+        MasterInput_Connection, albedo_strategy=albedo_strategy)
     soil_ids = {row["idsoil"] for row in chunk}
     soil_repository.prefetch(soil_ids)
     parameter_resolver = ParameterResolver(ModelDictionary_Connection, MasterInput_Connection)
@@ -218,7 +223,7 @@ def process_chunk(*args):
             # Write weather file from content
             weather_file = os.path.join(usmdir, "weather.met")
             if weather_content:
-                with open(weather_file, 'w') as f:
+                with open(weather_file, 'w', **text_files.WRITE) as f:
                     f.write(weather_content)
                 print(f"Successfully created weather file: {weather_file}")
             else:
@@ -380,7 +385,7 @@ def update_apsim_template(sim_file, row, weather_file, soil_file, management_fil
     """
     try:
         # Load existing simulation file
-        with open(sim_file, 'r') as f:
+        with open(sim_file, 'r', **text_files.READ) as f:
             simulation = json.load(f)
         
         # Find and update Clock dates
@@ -422,7 +427,7 @@ def update_apsim_template(sim_file, row, weather_file, soil_file, management_fil
         # Update soil data if provided
         if soil_file and os.path.exists(soil_file):
             try:
-                with open(soil_file, 'r') as f:
+                with open(soil_file, 'r', **text_files.READ) as f:
                     soil_data = json.load(f)
                 
                 # Extract soil component
@@ -467,7 +472,7 @@ def update_apsim_template(sim_file, row, weather_file, soil_file, management_fil
         # Update management operations if provided
         if management_file and os.path.exists(management_file):
             try:
-                with open(management_file, 'r') as f:
+                with open(management_file, 'r', **text_files.READ) as f:
                     mgmt_data = json.load(f)
                 
                 # Extract management operations
@@ -510,7 +515,7 @@ def update_apsim_template(sim_file, row, weather_file, soil_file, management_fil
         # Update initialization if provided
         if init_file and os.path.exists(init_file):
             try:
-                with open(init_file, 'r') as f:
+                with open(init_file, 'r', **text_files.READ) as f:
                     init_data = json.load(f)
                 
                 # Extract initialization components
@@ -553,7 +558,7 @@ def update_apsim_template(sim_file, row, weather_file, soil_file, management_fil
                 print(f"    ⚠ Warning: Could not update initialization in template: {e}")
         
         # Save updated simulation
-        with open(sim_file, 'w') as f:
+        with open(sim_file, 'w', **text_files.WRITE) as f:
             json.dump(simulation, f, indent=2)
         
         print(f"  ✓ Updated template simulation file: {sim_file}")
@@ -609,7 +614,7 @@ def create_apsim_simulation(usmdir, row, weather_file, soil_file, management_fil
     # Add soil if available
     if soil_file and os.path.exists(soil_file):
         try:
-            with open(soil_file, 'r') as f:
+            with open(soil_file, 'r', **text_files.READ) as f:
                 soil_data = json.load(f)
             # Extract soil from file and add to simulation
             soil_component = find_soil_component(soil_data)
@@ -621,7 +626,7 @@ def create_apsim_simulation(usmdir, row, weather_file, soil_file, management_fil
     # Add management if available
     if management_file and os.path.exists(management_file):
         try:
-            with open(management_file, 'r') as f:
+            with open(management_file, 'r', **text_files.READ) as f:
                 mgmt_data = json.load(f)
             # Extract management operations
             if 'Children' in mgmt_data:
@@ -636,7 +641,7 @@ def create_apsim_simulation(usmdir, row, weather_file, soil_file, management_fil
     # Add initialization if available
     if init_file and os.path.exists(init_file):
         try:
-            with open(init_file, 'r') as f:
+            with open(init_file, 'r', **text_files.READ) as f:
                 init_data = json.load(f)
             # Extract initialization components
             if 'Children' in init_data:
@@ -672,7 +677,7 @@ def create_apsim_simulation(usmdir, row, weather_file, soil_file, management_fil
     
     # Write simulation file
     sim_file = os.path.join(usmdir, "Simulation.apsimx")
-    with open(sim_file, 'w') as f:
+    with open(sim_file, 'w', **text_files.WRITE) as f:
         json.dump(simulation, f, indent=2)
     
     print(f"  ✓ Created simulation file: {sim_file}")
@@ -706,6 +711,8 @@ def run_apsim(usmdir, apsim_path, sim_id):
         )
         print(f"  ✓ APSIM execution completed for {sim_id}")
         
+    except FileNotFoundError as error:
+        raise engines.not_found("apsim", apsim_path) from error
     except subprocess.TimeoutExpired as e:
         print(f"  ⏰ APSIM timed out for {sim_id}", file=sys.stderr, flush=True)
         raise
@@ -792,7 +799,13 @@ def main():
     nthreads = GlobalVariables.get("nthreads", 4)
     dt = GlobalVariables.get("dt", 0)
     parts = GlobalVariables.get("parts", 1)
+    # None keeps the generate-only mode: no engine is started. A name or a
+    # path becomes the real executable, so "Models" finds Models.exe on
+    # Windows. Resolved here, not in a worker: GlobalVariables does not
+    # cross the process boundary.
     apsim_path = GlobalVariables.get("apsim_path", None)
+    if apsim_path:
+        apsim_path = engines.resolve("apsim", configured=apsim_path)
     template_apsimx = GlobalVariables.get("template_apsimx", None)
     
     if not mi or not md:
@@ -827,7 +840,8 @@ def main():
     
     # Create args list for parallel processing
     import uuid
-    args_list = [(chunk, mi, md, directoryPath, apsim_path, dt, template_apsimx) for chunk in chunks]
+    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
+    args_list = [(chunk, mi, md, directoryPath, apsim_path, dt, template_apsimx, albedo_strategy) for chunk in chunks]
     del chunks  # Free chunks list after creating args_list
     
     # Create unique result file name

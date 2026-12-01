@@ -13,8 +13,8 @@ from setuptools import setup, find_namespace_packages
 
 
 short_descr = "generated required files for crop models."
-readme = open('README.rst').read()
-history = open('HISTORY.rst').read()
+readme = open('README.rst', encoding='utf-8').read()
+history = open('HISTORY.rst', encoding='utf-8').read()
 url = "https://github.com/CropModelingPlatform/ModFileGen"
 
 description = ''
@@ -23,7 +23,7 @@ generate required files for crop models.
 '''
 
 _version = {}
-with open("src/modfilegen/version.py") as fp:
+with open("src/modfilegen/version.py", encoding="utf-8") as fp:
     exec(fp.read(), _version)
     version = _version["__version__"]
 
@@ -38,7 +38,7 @@ data_rel_pth = lambda pth: normpath(abspath(pth))[nb:]
 data_files = []
 for root, dnames, fnames in walk("src/modfilegen"):
     for name in fnames:
-        if splitext(name)[-1] in [u'.json', u'.xml', u'.ini', u".sh", u".shp", u".yml"]:
+        if splitext(name)[-1] in [u'.json', u'.xml', u'.ini', u".shp", u".yml"]:
             data_files.append(data_rel_pth(pj(root, name)))
 
 
@@ -64,8 +64,8 @@ setup_kwds = dict(
 # #}
 # change setup_kwds below before the next pkglts tag
 
-# Entry points now defined in pyproject.toml [project.scripts]
-# setup_kwds["entry_points"] = {"console_scripts": ["gen = modfilegen.main:main"]}
+# Entry points are defined in pyproject.toml [project.scripts]:
+# agriscale and modfilegen, both pointing at modfilegen.cli:main.
 
 # do not change things below
 # {# pkglts, pysetup.call

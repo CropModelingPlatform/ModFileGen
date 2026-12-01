@@ -3,6 +3,7 @@ from sqlite3 import Connection
 import os
 import pandas as pd
 import traceback
+from modfilegen.paths import path_parts
 
 
 def _is_leap_year(year):
@@ -84,7 +85,7 @@ class SticsFictec1Converter(Converter):
         file_name = "fictec1.txt"
         file_name2 = "fictec2.txt"
         fileContent = ""
-        ST = directory_path.split(os.sep)
+        ST = path_parts(directory_path)
              
         fetchAllQuery = """SELECT SimUnitList.idsim, SimUnitList.idMangt, SimUnitList.StartYear, SimUnitList.EndYear, SimUnitList.EndDay, Soil.SoilTotalDepth, ListCultivars.idcultivarStics, CropManagement.*
         FROM Soil INNER JOIN (ListCultivars INNER JOIN (CropManagement INNER JOIN SimUnitList ON CropManagement.idMangt = SimUnitList.idMangt)
@@ -153,7 +154,7 @@ class SticsFictec1Converter(Converter):
                     fileContent += str(rows2[i]["CNferti"] * rows2[i]["NFerti"]) + " "
                     fileContent += str(rows2[i]["CNferti"]) + " "
                     fileContent += str(rows2[i]["NFerti"]) + " "
-                    fileContent += self.FormatSticsRawData(DT, "supply of organic residus.eaures") + "\n"
+                    fileContent += self.FormatSticsRawData(DT, "eaures") + "\n"
         fileContent += self.format_item(DT, "code_auto_profres")
         fileContent += self.format_item(DT, "resk")
         fileContent += self.format_item(DT, "resz")
@@ -399,7 +400,7 @@ class SticsFictec1Converter(Converter):
                     fileContent += str(rows2[i]["CNferti"] * rows2[i]["NFerti"]) + " "
                     fileContent += str(rows2[i]["CNferti"]) + " "
                     fileContent += str(rows2[i]["NFerti"]) + " "
-                    fileContent += self.FormatSticsRawData(DT, "supply of organic residus.eaures") + "\n"
+                    fileContent += self.FormatSticsRawData(DT, "eaures") + "\n"
         fileContent += self.format_item(DT, "code_auto_profres")
         fileContent += self.format_item(DT, "resk")
         fileContent += self.format_item(DT, "resz")
@@ -672,6 +673,13 @@ class SticsFictec1Converter(Converter):
 
     def FormatSticsRawData(self, data, champ, precision  = 1):
         rw2 = data[data["Champ"]==champ]
+        if rw2.empty:
+            # An IndexError here names a numpy axis, not the parameter that
+            # the ModelsDictionary is missing.
+            raise KeyError(
+                f"the sticsv11 fictec1 parameter {champ!r} is not in the "
+                "ModelsDictionary Variables table"
+            )
         res = rw2["dv"].values[0]
         return res
 

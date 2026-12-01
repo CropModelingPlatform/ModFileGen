@@ -3,6 +3,7 @@ from sqlite3 import Connection
 import os
 import pandas as pd
 import traceback
+from modfilegen.paths import path_parts
 
 
 def is_leap_year(year):
@@ -50,8 +51,73 @@ def rollover_weather_rows(rows, weather_year):
     return copied_rows
 
 
+#: The ModelsDictionary table holding the weather station parameters, and
+#: so the ``TargetTable`` a PointParameterOverrides row names.
+WEATHER_SITE_TABLE = "dssat_weather_site"
+
+
+def site_parameter(parameter_resolver, point_id, name, value):
+    """``value``, unless a point override applies to this station.
+
+    STICS has honoured point overrides at its station writer since the
+    beginning; DSSAT did not, so the same database described two different
+    stations to the two models.
+    """
+    if parameter_resolver is None:
+        return value
+    if not parameter_resolver.has_point_override(
+        "dssat", WEATHER_SITE_TABLE, name, point_id
+    ):
+        return value
+    resolved = parameter_resolver.resolve_point(
+        "dssat", WEATHER_SITE_TABLE, point_id
+    )
+    return resolved[name.casefold()]
+
+
+def measured(row, name):
+    """``row[name]`` when it is a real value, else ``None``.
+
+    The guards here used to be ``row[name] is not None``, which a NaN
+    passes. A column that some days fill and others leave empty comes back
+    from pandas as a float column whose empty cells are NaN -- not None --
+    so every other day was written as the six characters ``   nan``. The
+    DSSAT reader takes that field by position and would read it as a
+    number.
+
+    It cost nothing until ``dewp``, ``par`` and ``evap`` existed, because
+    an all-NULL column stays an object column and keeps its ``None``. It
+    was already reachable through ``rhum`` and ``wind``, which a partially
+    measured series fills the same way.
+
+    A truthiness test had the same shape of defect the other way round:
+    ``row['dewp']`` treats a dew point of 0.0 degC as not measured.
+    """
+    if name not in row:
+        return None
+    value = row[name]
+    if value is None:
+        return None
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return value
+
+
+def optional(value, specification, factor=None):
+    """``value`` formatted, or six spaces when it was not measured."""
+    if value is None:
+        return ' ' * 6
+    number = float(value)
+    if factor is not None:
+        number *= factor
+    return format(number, specification)
+
+
 def parse_weather_directory(directory_path):
-    parts = directory_path.split(os.sep)
+    parts = path_parts(directory_path)
     site = parts[-3]
     year = int(parts[-2])
     management = parts[-1][:4].upper()
@@ -119,16 +185,19 @@ class DssatweatherConverter(Converter):
             content += f"{row['tmax']:6.1f}"
             content += f"{row['tmin']:6.1f}"
             content += f"{row['rain']:6.1f}"
-            if 'dewp' in row and row['dewp']:
-                content += f"{row['dewp']:6.1f}"
-            elif ('Tdewmin' in row and row['Tdewmin']) and ('Tdewmax' in row and row['Tdewmax']):
-                content += f"{(float(row['Tdewmin']) + float(row['Tdewmax'])) / 2.0:6.1f}"
+            dewp = measured(row, "dewp")
+            tdewmin = measured(row, "Tdewmin")
+            tdewmax = measured(row, "Tdewmax")
+            if dewp is not None:
+                content += f"{float(dewp):6.1f}"
+            elif tdewmin is not None and tdewmax is not None:
+                content += f"{(float(tdewmin) + float(tdewmax)) / 2.0:6.1f}"
             else:
                 content += ' ' * 6
-            content += f"{row['wind'] * 86.4:6.0f}" if 'wind' in row and row['wind'] is not None else ' ' * 6
-            content += f"{row['par']:6.1f}" if 'par' in row and row['par'] is not None else ' ' * 6
-            content += f"{row['evap']:6.1f}" if 'evap' in row and row['evap'] is not None else ' ' * 6
-            content += f"{float(row['rhum']):6.1f}\n" if 'rhum' in row and row['rhum'] is not None else ' ' * 6 + "\n"
+            content += optional(measured(row, "wind"), "6.0f", factor=86.4)
+            content += optional(measured(row, "par"), "6.1f")
+            content += optional(measured(row, "evap"), "6.1f")
+            content += optional(measured(row, "rhum"), "6.1f") + "\n"
         return content
 
     def export(
@@ -141,6 +210,7 @@ class DssatweatherConverter(Converter):
         thirdyear=None,
         single_file=False,
         file_name=None,
+        parameter_resolver=None,
     ):
         """Export DSSAT weather files with legacy and explicit-year arguments."""
         _, start_year, _ = parse_weather_directory(directory_path)
@@ -153,6 +223,7 @@ class DssatweatherConverter(Converter):
             years=years,
             single_file=single_file,
             file_name=file_name,
+            parameter_resolver=parameter_resolver,
         )
 
     def export_years(
@@ -164,6 +235,7 @@ class DssatweatherConverter(Converter):
         years=None,
         single_file=False,
         file_name=None,
+        parameter_resolver=None,
     ):
         """Export weather files for explicit years."""
         res = {}
@@ -187,6 +259,17 @@ class DssatweatherConverter(Converter):
             site_row = coordinates[0]
             tav = coordinate_value(site_row, "tav", tav)
             amp = coordinate_value(site_row, "amp", amp)
+
+            # An explicit PointParameterOverrides row wins over both the
+            # Coordinates column and the dictionary default, which is the
+            # order the soil writers already use: a measured value stands
+            # unless someone overrode it on purpose. WNDHT is the one that
+            # matters -- it is the weather measurement height, STICS's zr,
+            # and the dictionary default sits below a tall canopy.
+            tav = site_parameter(parameter_resolver, site, "tav", tav)
+            amp = site_parameter(parameter_resolver, site, "amp", amp)
+            refht = site_parameter(parameter_resolver, site, "refht", refht)
+            wndht = site_parameter(parameter_resolver, site, "wndht", wndht)
 
             years = normalize_export_years(start_year, years=years)
 

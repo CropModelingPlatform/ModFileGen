@@ -53,10 +53,12 @@ def create_test_database():
     """)
     
     # ListCultivars table
+    # SpeciesName, not CropName: the converters read
+    # ListCultivars.SpeciesName, as the MasterInput schema declares it.
     cursor.execute("""
     CREATE TABLE ListCultivars (
         IdCultivar TEXT PRIMARY KEY,
-        CropName TEXT,
+        SpeciesName TEXT,
         idcultivarStics TEXT
     )
     """)
@@ -108,7 +110,7 @@ def create_test_database():
     
     # Cultivar
     cursor.execute("""
-    INSERT INTO ListCultivars (IdCultivar, CropName, idcultivarStics)
+    INSERT INTO ListCultivars (IdCultivar, SpeciesName, idcultivarStics)
     VALUES ('WHEAT001', 'Wheat', 'Hartog')
     """)
     
@@ -191,8 +193,13 @@ def test_database_query():
             if pd.notna(row[col]) and col != 'operation_type':
                 print(f"   - {col}: {row[col]}")
     
+    assert not management_data.empty
+    assert "sowing" in set(management_data["operation_type"])
+    assert set(management_data.loc[
+        management_data["operation_type"] == "sowing", "crop"
+    ]) == {"Wheat"}
+
     conn.close()
-    return management_data
 
 
 def test_full_export():
@@ -227,7 +234,7 @@ def test_full_export():
         
         # Verify file contents
         import json
-        with open(output_file, 'r') as f:
+        with open(output_file, 'r', encoding='utf-8') as f:
             data = json.load(f)
         
         operations = data['Children'][0]['Children']

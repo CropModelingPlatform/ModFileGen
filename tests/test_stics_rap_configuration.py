@@ -26,9 +26,12 @@ class SticsRapConfigurationTests(unittest.TestCase):
     def test_legacy_excludes_invalid_and_unavailable_mappings(self):
         fields = stics_report_fields(self.configuration, "legacy")
         self.assertNotIn("QNapp", fields)
+        # azomes + ammomes is SoilN, over the measurement depth profmes;
+        # SMN is SoilMineralN, over the whole soil profile. Different
+        # quantities, so v9 asks the report for both.
         self.assertIn("azomes", fields)
         self.assertIn("ammomes", fields)
-        self.assertNotIn("SMN", fields)
+        self.assertIn("SMN", fields)
         self.assertNotIn("msrac(n)", fields)
         self.assertNotIn("FWAH", fields)
         self.assertIn("QNgrain", fields)
@@ -72,6 +75,7 @@ class SticsRapConfigurationTests(unittest.TestCase):
             "totir": 18.0,
             "azomes": 12.5,
             "ammomes": 2.75,
+            "SMN": 9.75,
             "Model": "Stics",
             "Idsim": "simulation-1",
             "Texte": "",
@@ -99,7 +103,7 @@ class SticsRapConfigurationTests(unittest.TestCase):
             transformed.loc[0, "PotentialIrrigationRequirement"], 18.0
         )
         self.assertAlmostEqual(transformed.loc[0, "SoilN"], 15.25)
-        self.assertAlmostEqual(transformed.loc[0, "SoilMineralN"], 15.25)
+        self.assertAlmostEqual(transformed.loc[0, "SoilMineralN"], 9.75)
         self.assertEqual(transformed.loc[0, "SeasonOrder"], 1)
         self.assertEqual(transformed.loc[0, "PlantOrder"], 1)
 
@@ -121,13 +125,17 @@ class SticsRapConfigurationTests(unittest.TestCase):
             if str(variable.mapping.get("status", "")).lower() != "invalid":
                 for field in self.configuration.source_fields(variable.key, "stics"):
                     raw_values[field] = 1.0
-        raw_values.update({"azomes": 12.5, "ammomes": float("nan")})
+        raw_values.update(
+            {"azomes": 12.5, "ammomes": float("nan"), "SMN": 9.75}
+        )
         raw = pd.DataFrame([raw_values])
 
         transformed = transform_summary_dataframe(raw, self.configuration, "legacy")
 
         self.assertTrue(pd.isna(transformed.loc[0, "SoilN"]))
-        self.assertTrue(pd.isna(transformed.loc[0, "SoilMineralN"]))
+        # SoilMineralN reads SMN, one field of its own, so a component
+        # missing from the SoilN sum does not take it down with it.
+        self.assertAlmostEqual(transformed.loc[0, "SoilMineralN"], 9.75)
 
     def test_canonical_csv_is_written_from_raw_output(self):
         raw_values = {}

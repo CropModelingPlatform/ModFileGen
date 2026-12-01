@@ -20,10 +20,21 @@ from modfilegen.weather_coverage import (
 from modfilegen.coordinate_resolver import CoordinateResolver
 from modfilegen.parameter_resolver import ParameterResolver
 from modfilegen.soil_repository import SoilDataRepository
+from modfilegen import text_files
 from modfilegen.converter import Converter
 from modfilegen.output_configuration import OutputConfiguration
 from .summary_output import transform_summary_dataframe
-from . import dssatcultivarconverter, dssatsoilconverter, dssatweatherconverter, dssatxconverter
+from . import dssatcultivarconverter, dssatsoilconverter, dssatxconverter
+# The same weather converter as the successive path, which has used v2
+# since the beginning. Standard mode was still on v1, so the two paths
+# described two different stations to one model: v1 knows nothing about
+# PointParameterOverrides and nothing about a NaN in an optional column.
+# It also has no WEATHER_SITE_TABLE, so the prefetch below raised an
+# AttributeError and standard mode could not export at all -- which no
+# test caught, because every DSSAT test and every run used the successive
+# path.
+from . import dssatweatherconverter_v2 as dssatweatherconverter
+from . import dssatrunner
 import sys, subprocess, shutil
 import concurrent.futures
 import numpy as np
@@ -36,6 +47,7 @@ from multiprocessing import Pool
 import pandas as pd
 from time import time
 import traceback
+from modfilegen.paths import path_parts
 from joblib import Parallel, delayed, parallel_backend   
 import gc
 import calendar
@@ -69,7 +81,7 @@ def extract_corrected_doy(date_col, ys):
 
 
 def transform(fil, coordinates, simulation_year):
-    with open(fil, "r") as fil_:
+    with open(fil, "r", **text_files.READ_ENGINE) as fil_:
         FILE = fil_.readlines()
     #d_name = os.path.dirname(fil).split(os.path.sep)[-1]
     d_name = Path(fil).stem[len("Summary_"):]
@@ -94,7 +106,7 @@ def transform(fil, coordinates, simulation_year):
 
 def read_dssat_daily_file(file_path, source):
     """Read one DSSAT daily output and prefix non-date columns by source."""
-    with open(file_path, "r") as output_stream:
+    with open(file_path, "r", **text_files.READ_ENGINE) as output_stream:
         lines = output_stream.readlines()
 
     header_index = next(
@@ -201,7 +213,7 @@ def align_sqlite_table(connection, table_name, dataframe):
 
 def write_file(directory, filename, content):
     try:
-        with open(os.path.join(directory, filename), "w") as f:
+        with open(os.path.join(directory, filename), "w", **text_files.WRITE) as f:
             f.write(content)
     except Exception as e:
         print(f"Error writing file {filename}: {e}")    
@@ -211,7 +223,12 @@ def process_chunk(*args):
     import gc
     proc = psutil.Process(os.getpid())
     mem_before = proc.memory_info().rss / 1024**2  # MB
-    chunk, mi, md, directoryPath,pltfolder, dt, thirdyear, tempDir, idx, dailyoutput, dssat_version = args
+    chunk, mi, md, directoryPath,pltfolder, dt, thirdyear, tempDir, idx, dailyoutput, dssat_version, *options = args
+    # Resolved in main(): GlobalVariables does not cross into a loky
+    # worker, so a worker that looked it up itself would always get the
+    # default.
+    dssat_executable = options[0] if options else None
+    albedo_strategy = options[1] if len(options) > 1 else "measured"
     tmp_csv = os.path.join(directoryPath, f"chunk_{idx}.csv")
     tmp_daily_csv = os.path.join(directoryPath, f"chunk_{idx}_dssat_daily.csv")
     for stale_file in (tmp_csv, tmp_daily_csv):
@@ -231,10 +248,28 @@ def process_chunk(*args):
     coordinate_resolver.prefetch(row["idPoint"] for row in chunk)
     # Soils and their parameters are read once per chunk, not per simulation.
     soil_ids = {row["idsoil"] for row in chunk}
-    soil_repository = SoilDataRepository(MasterInput_Connection)
+    soil_repository = SoilDataRepository(
+        MasterInput_Connection, albedo_strategy=albedo_strategy)
     soil_repository.prefetch(soil_ids)
     parameter_resolver = ParameterResolver(ModelDictionary_Connection, MasterInput_Connection)
     parameter_resolver.prefetch("dssat", dssatsoilconverter.PARAMETER_TABLES, soil_ids)
+    parameter_resolver.prefetch_management(
+        "dssat",
+        dssatxconverter.OVERRIDABLE_TABLES,
+        {row["idMangt"] for row in chunk},
+    )
+    parameter_resolver.prefetch_point(
+        "dssat",
+        [dssatweatherconverter.WEATHER_SITE_TABLE],
+        {row["idPoint"] for row in chunk},
+    )
+    # Per-irrigation and per-idIni overrides. Skipped at no cost when their
+    # tables are empty, which is the usual case.
+    dssatxconverter.prefetch_operation_levels(
+        parameter_resolver,
+        MasterInput_Connection,
+        {row["idMangt"] for row in chunk},
+    )
         
     for i, row in enumerate(chunk):
         write_header = not os.path.exists(tmp_csv)
@@ -261,11 +296,15 @@ def process_chunk(*args):
             climid =  ".".join([str(row["idPoint"]), str(row["StartYear"])])
             if climid not in weathertable:
                 weatherconverter = dssatweatherconverter.DssatweatherConverter()
-                r = weatherconverter.export(simPath,  ModelDictionary_Connection,MasterInput_Connection, usmdir, thirdyear)
+                r = weatherconverter.export(
+                    simPath, ModelDictionary_Connection, MasterInput_Connection,
+                    usmdir, thirdyear,
+                    parameter_resolver=parameter_resolver,
+                )
                 weathertable[climid] = r
                 del weatherconverter  # Free converter
             else:
-                ST = simPath.split(os.sep)
+                ST = path_parts(simPath)
                 Mngt = ST[-1][:4]
                 Year = ST[-2]
                 
@@ -308,15 +347,14 @@ def process_chunk(*args):
             )
             del xconverter  # Free converter
 
-            # run dssat
-            bs = os.path.join(Path(__file__).parent, "dssatrun.sh")
+            # run dssat. stderr is captured, and the return code left
+            # unchecked, so the STOP99 test below can tell that case from an
+            # ordinary failure.
             try:
-                result = subprocess.run(["bash", bs, usmdir, tempDir, str(dt), str(dailyoutput), dssat_version],
-                                        stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.PIPE,   # capture to detect STOP99
-                                        check=False,              # manual check below
-                                        text=True,
-                                        timeout=300)
+                result = dssatrunner.run_batch(
+                    usmdir, tempDir, dt, dailyoutput, dssat_version,
+                    executable=dssat_executable,
+                )
                 # Always forward stderr to cluster error file
                 if result.stderr:
                     print(result.stderr, file=sys.stderr, end="", flush=True)
@@ -528,7 +566,13 @@ def main():
     chunks = chunk_data(data, parts, chunk_size=nthreads)
     del data  # Free original data list after chunking
     
-    args_list = [(chunk, mi, md, directoryPath, pltfolder, dt, thirdyear, tempDir, idx, dailyoutput,dssat_version) for idx, chunk in enumerate(chunks)]
+    dssat_executable = dssatrunner.resolve_executable(dssat_version)
+    # albedoStrategy rides in the tuple for the same reason the
+    # executable does: GlobalVariables does not cross into a loky
+    # worker, so a worker that looked it up would always read
+    # "measured" and SALB would change with --threads.
+    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
+    args_list = [(chunk, mi, md, directoryPath, pltfolder, dt, thirdyear, tempDir, idx, dailyoutput,dssat_version, dssat_executable, albedo_strategy) for idx, chunk in enumerate(chunks)]
     del chunks  # Free chunks list after creating args_list
     
     try:
@@ -608,6 +652,20 @@ def main():
                 print("No data to process.")
                 return
 
+        # The summary is announced only once it exists. It used to be
+        # printed here unconditionally, so a run in which every
+        # simulation failed said "Results saved to ..." and then died on a
+        # FileNotFoundError for that very file -- the message contradicted
+        # the traceback three lines below it.
+        if not os.path.exists(result_path):
+            print(
+                f"No summary was written to {result_path}: every simulation"
+                " failed. The errors above say why, and the intermediate"
+                " files are kept under the scratch directory.",
+                flush=True,
+            )
+            print(f"DSSAT total time: {time()-start:.2f}s", flush=True)
+            return
         print(f"✅ Results saved to {result_path}", flush=True)
         if dailyoutput == 1:
             if daily_table_initialized:

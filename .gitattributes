@@ -1,1 +1,13 @@
 * text=auto eol=lf
+
+# STICS fixtures are compared byte for byte, and the plant and general
+# parameter files really are CRLF as JavaSTICS writes them: normalising
+# them to LF would make the fixture stop reproducing what it documents.
+/tests/stics_txt_to_xml/** -text
+
+# DSSAT genotype files are read by a Fortran program and the tracked v4.7
+# set already stores its CRLF (MZCER047.SPE has 87 such lines), so these
+# are kept byte for byte rather than normalised to one convention here and
+# the other in the repository.
+/tests/data/cultivars/dssat/** -text
+/tests/data/cultivars/dssatv48/** -text

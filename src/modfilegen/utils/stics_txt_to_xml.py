@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 import sqlite3
-from typing import Dict, Iterable, List, Optional, Tuple, Union
+from typing import Dict, Iterable, List, Mapping, Optional, Tuple, Union
 import xml.etree.ElementTree as ET
 
 from .stics_cultivar_file import SticsCultivarFile
@@ -242,32 +242,40 @@ def _write_xml(
     ET.parse(destination)
 
 
-def convert_plant_txt_to_xml(
-    source_txt: PathLike,
+def write_plant_xml(
+    species_parameters: Mapping[str, str],
+    cultivars: Mapping[str, Mapping[str, str]],
     template_xml: PathLike,
     destination_xml: PathLike,
     *,
     template_cultivar: Optional[str] = None,
     strict: bool = True,
 ) -> TxtToXmlResult:
-    """Convert one STICS plant/cultivar TXT file using an XML template.
+    """Place a species and its cultivars into a JavaSTICS plant template.
 
-    Species ``param`` text and ``option@choix`` values are replaced from the
-    TXT species section.  Existing template varieties are removed, one
-    structural variety block is cloned for every TXT ``codevar``, and its
-    parameter values are replaced from that cultivar's TXT block.
+    **This is where the knowledge of the XML tree lives**, and it is the
+    expensive part: which of the 252 species parameters and 832 cultivar
+    parameters of a v11 plant file goes where, checked both ways. It takes
+    two mappings and knows nothing about where they came from, so the same
+    placement serves a text file read from a workspace and a management
+    read from MasterInput -- the source is one line, this is the rest.
 
-    Parameters absent from the template always raise an error because their
-    XML location is unknown.  With ``strict=True`` (the default), parameters
-    present only in the template also raise; with ``strict=False`` their
-    template defaults are retained and reported in the result.
+    Species ``param`` text and ``option@choix`` values are replaced from
+    ``species_parameters``. Existing template varieties are removed, one
+    structural variety block is cloned for every entry of ``cultivars``,
+    and its parameter values are replaced from that cultivar's mapping,
+    in the order the mapping gives them.
+
+    Parameters absent from the template always raise an error because
+    their XML location is unknown. With ``strict=True`` (the default),
+    parameters present only in the template also raise; with
+    ``strict=False`` their template defaults are retained and reported in
+    the result.
     """
 
-    source_path = Path(source_txt)
     template_path = Path(template_xml)
     destination_path = Path(destination_xml)
 
-    source = SticsCultivarFile.read(source_path)
     tree = _parse_template(template_path)
     root = tree.getroot()
     if root.tag != "fichierplt":
@@ -277,12 +285,12 @@ def convert_plant_txt_to_xml(
 
     species_xml = _species_parameter_map(root)
     species_defaults = _check_parameter_sets(
-        source.species_parameters,
+        species_parameters,
         species_xml,
         "species",
         strict,
     )
-    for name, value in source.species_parameters.items():
+    for name, value in species_parameters.items():
         _set_xml_value(species_xml[name], value)
 
     tables = list(root.iter("tv"))
@@ -311,7 +319,7 @@ def convert_plant_txt_to_xml(
 
     template_cultivar_parameters = _cultivar_parameter_map(cultivar_template)
     cultivar_defaults: Optional[Tuple[str, ...]] = None
-    for cultivar_name, parameters in source.cultivars.items():
+    for cultivar_name, parameters in cultivars.items():
         defaults = _check_parameter_sets(
             parameters,
             template_cultivar_parameters,
@@ -327,7 +335,7 @@ def convert_plant_txt_to_xml(
         table.remove(cultivar)
 
     cultivar_parameter_updates = 0
-    for cultivar_name, parameters in source.cultivars.items():
+    for cultivar_name, parameters in cultivars.items():
         cultivar = deepcopy(cultivar_template)
         cultivar.set("nom", cultivar_name)
         cultivar_xml = _cultivar_parameter_map(cultivar)
@@ -336,15 +344,41 @@ def convert_plant_txt_to_xml(
             cultivar_parameter_updates += 1
         table.append(cultivar)
 
-    table.set("nb_varietes", str(len(source.cultivars)))
+    table.set("nb_varietes", str(len(cultivars)))
     _write_xml(root, destination_path, standalone=False)
     return TxtToXmlResult(
         destination=destination_path,
-        cultivars=len(source.cultivars),
-        species_parameters_updated=len(source.species_parameters),
+        cultivars=len(cultivars),
+        species_parameters_updated=len(species_parameters),
         cultivar_parameters_updated=cultivar_parameter_updates,
         template_species_defaults=species_defaults,
         template_cultivar_defaults=cultivar_defaults or (),
+    )
+
+
+def convert_plant_txt_to_xml(
+    source_txt: PathLike,
+    template_xml: PathLike,
+    destination_xml: PathLike,
+    *,
+    template_cultivar: Optional[str] = None,
+    strict: bool = True,
+) -> TxtToXmlResult:
+    """Convert one STICS plant/cultivar TXT file using an XML template.
+
+    The text reader, and nothing else: :func:`write_plant_xml` does the
+    placing. A plant file read from a JavaSTICS workspace and one built
+    from MasterInput differ only in how these two mappings are obtained.
+    """
+
+    source = SticsCultivarFile.read(Path(source_txt))
+    return write_plant_xml(
+        source.species_parameters,
+        source.cultivars,
+        template_xml,
+        destination_xml,
+        template_cultivar=template_cultivar,
+        strict=strict,
     )
 
 
@@ -1377,12 +1411,80 @@ def generate_stics_summary_workbook(
     return destination
 
 
+def grown_cultivar(plant: SticsCultivarFile, tec_txt: PathLike) -> str:
+    """The cultivar an USM actually grows, named from its technical file.
+
+    A STICS plant file carries every variety of its species -- the maize
+    one the converter writes has 16 -- and the tec file picks one by
+    **position**: ``variete 1`` is the first ``codevar`` of the plant
+    file, not a name. So the plant file alone does not say which variety
+    is grown, and code that required it to hold exactly one refused every
+    plant file ``agriscale run --model stics`` produces.
+
+    Read from the tec file because that is what STICS itself reads.
+    """
+    path = Path(tec_txt)
+    if not path.is_file():
+        raise ValueError(f"{path}: no technical file to read variete from")
+    chosen = [
+        value for name, value in _read_named_value_occurrences(path)
+        if name == "variete"
+    ]
+    if len(chosen) != 1:
+        raise ValueError(f"{path}: expected one variete, found {len(chosen)}")
+    try:
+        position = int(chosen[0])
+    except ValueError:
+        raise ValueError(
+            f"{path}: variete {chosen[0]!r} is not a position"
+        ) from None
+    names = plant.cultivar_names
+    if not 1 <= position <= len(names):
+        raise ValueError(
+            f"{path}: variete {position} is outside the {len(names)}"
+            f" cultivar(s) of the plant file"
+        )
+    return names[position - 1]
+
+
+def usm_workspace_directories(source_directory: PathLike) -> Tuple[Path, ...]:
+    """The USM directories of a text workspace, whichever shape it has.
+
+    A workspace comes two ways and both are converted:
+
+    * **a directory of USM subdirectories**, one per simulation unit,
+      which is what ``agriscale run --model stics`` writes under
+      ``<out>/temp``;
+    * **a single USM**, one directory holding the STICS text files
+      themselves -- ``new_travail.usm``, ``climat.txt``, ``ficplt1.txt``
+      and the rest -- which is the shape a JavaSTICS workspace has.
+
+    The marker is ``new_travail.usm``: in the root it names the root as
+    the one USM, in the children it names the children.
+    """
+    root = Path(source_directory)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+    if (root / "new_travail.usm").is_file():
+        return (root,)
+    found = tuple(sorted(
+        path for path in root.iterdir()
+        if path.is_dir() and (path / "new_travail.usm").is_file()
+    ))
+    if not found:
+        raise ValueError(
+            f"{root}: neither a USM directory nor a directory of them --"
+            " no new_travail.usm here or in any subdirectory"
+        )
+    return found
+
+
 def convert_usm_directory_to_xml(
     source_directory: PathLike,
     usms_template_xml: PathLike,
     destination_directory: PathLike,
     *,
-    plant_template_xml: PathLike,
+    plant_template_xml: Union[PathLike, Mapping[Path, PathLike]],
     initialization_template_xml: PathLike,
     soil_template_xml: PathLike,
     technical_template_xml: PathLike,
@@ -1403,14 +1505,7 @@ def convert_usm_directory_to_xml(
 
     source_root = Path(source_directory)
     destination = Path(destination_directory)
-    if not source_root.is_dir():
-        raise NotADirectoryError(source_root)
-    usm_directories = sorted(
-        path for path in source_root.iterdir()
-        if path.is_dir() and (path / "new_travail.usm").is_file()
-    )
-    if not usm_directories:
-        raise ValueError(f"{source_root}: no directory containing new_travail.usm")
+    usm_directories = usm_workspace_directories(source_root)
 
     tree = _parse_template(Path(usms_template_xml))
     root = tree.getroot()
@@ -1482,12 +1577,12 @@ def convert_usm_directory_to_xml(
                     raise ValueError(f"{usm_directory}: missing {field}{suffix}")
             source_plant = usm_directory / values[f"fplt{suffix}"]
             plant_data = SticsCultivarFile.read(source_plant)
-            if len(plant_data.cultivar_names) != 1:
-                raise ValueError(
-                    f"{source_plant}: expected exactly one codevar for shared plant XML, "
-                    f"found {len(plant_data.cultivar_names)}"
-                )
-            cultivar = plant_data.cultivar_names[0]
+            # The variety grown, not the only one the file holds: the plant
+            # XML is named after it and shared between the USMs that grow
+            # it. See grown_cultivar.
+            cultivar = grown_cultivar(
+                plant_data, usm_directory / values[f"ftec{suffix}"]
+            )
             if not cultivar.strip() or Path(cultivar).name != cultivar or any(
                 separator in cultivar for separator in ("/", "\\")
             ):
@@ -1498,7 +1593,9 @@ def convert_usm_directory_to_xml(
             filenames[f"ftec{suffix}"] = f"{usm_name}{name_suffix}_tec.xml"
             if cultivar not in plant_filenames_by_cultivar:
                 convert_plant_txt_to_xml(
-                    source_plant, plant_template_xml,
+                    source_plant,
+                    plant_template_xml[source_plant.resolve()]
+                    if isinstance(plant_template_xml, Mapping) else plant_template_xml,
                     plant_destination / plant_filename,
                 )
                 plant_filenames_by_cultivar[cultivar] = plant_filename

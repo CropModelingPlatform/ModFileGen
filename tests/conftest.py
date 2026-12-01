@@ -1,6 +1,7 @@
 """Shared pytest fixtures."""
 
 import shutil
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -54,3 +55,144 @@ def _apsim_tests_write_in_tmp_path(request, tmp_path, monkeypatch):
     """
     if "apsim" in Path(str(request.node.fspath)).parts:
         monkeypatch.chdir(tmp_path)
+
+
+# --- Opt-in tests that run a model executable ------------------------------
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--run-integration",
+        action="store_true",
+        default=False,
+        help="also run the tests that execute a model engine (STICS, DSSAT, ...)",
+    )
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "integration: runs a model executable; skipped unless --run-integration",
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--run-integration"):
+        return
+    skip_integration = pytest.mark.skip(reason="needs --run-integration")
+    for item in items:
+        if "integration" in item.keywords:
+            item.add_marker(skip_integration)
+
+
+# --- Developer databases under tests/data ----------------------------------
+
+LEGACY_DATA_DIR = Path(__file__).resolve().parent / "data"
+
+
+def _legacy_copy(name, tmp_path):
+    """Writable copy of a database from ``tests/data``, or skip the test.
+
+    ``.gitignore`` lists ``/tests/data/*``, but a file already tracked is not
+    ignored, so ``MasterInput.db``, ``ModelsDictionaryArise.db`` and
+    ``cultivars/`` are in a fresh clone while the other databases there are
+    not. The skip is therefore a safety net for a checkout that lacks one,
+    not the normal case.
+
+    The copy is what matters: the converters write to their input database --
+    ``export()`` creates indexes and switches it to WAL -- which would
+    otherwise show up as a change to a versioned file.
+    """
+    source = LEGACY_DATA_DIR / name
+    if not source.exists():
+        pytest.skip(f"{source} is not available")
+    return Path(shutil.copy2(source, tmp_path / name))
+
+
+@pytest.fixture
+def legacy_masterinput_copy(tmp_path):
+    """Writable copy of ``tests/data/MasterInput.db``."""
+    return _legacy_copy("MasterInput.db", tmp_path)
+
+
+@pytest.fixture
+def legacy_modelsdictionary_copy(tmp_path):
+    """Writable copy of ``tests/data/ModelsDictionaryArise.db``."""
+    return _legacy_copy("ModelsDictionaryArise.db", tmp_path)
+
+
+@pytest.fixture
+def legacy_cultivars():
+    """``tests/data/cultivars/<model>``, or skip the test when it is absent."""
+
+    def folder(model):
+        path = LEGACY_DATA_DIR / "cultivars" / model
+        if not path.is_dir():
+            pytest.skip(f"{path} is not available")
+        return path
+
+    return folder
+
+
+@pytest.fixture
+def drop_indexes():
+    """Drop named indexes from a database, so a test can watch them come back.
+
+    The fixture schemas already declare the indexes the converters create, so
+    an assertion made without dropping them first would hold even if
+    ``export()`` did nothing.
+    """
+
+    def drop(database, names):
+        connection = sqlite3.connect(database)
+        try:
+            for name in names:
+                connection.execute(f"DROP INDEX IF EXISTS {name}")
+            connection.commit()
+            remaining = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'index'"
+                )
+            }
+        finally:
+            connection.close()
+        assert not remaining & set(names), "indexes were not dropped"
+
+    return drop
+
+
+@pytest.fixture
+def index_names():
+    """The index names present in a database."""
+
+    def names(database):
+        connection = sqlite3.connect(database)
+        try:
+            return [
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'index'"
+                )
+            ]
+        finally:
+            connection.close()
+
+    return names
+
+
+@pytest.fixture
+def global_variables():
+    """``GlobalVariables`` restored after the test.
+
+    It is a module-level dict, so a test that configures a converter through it
+    would otherwise leak that configuration into the rest of the session.
+    """
+    from modfilegen import GlobalVariables
+
+    snapshot = dict(GlobalVariables)
+    try:
+        yield GlobalVariables
+    finally:
+        GlobalVariables.clear()
+        GlobalVariables.update(snapshot)

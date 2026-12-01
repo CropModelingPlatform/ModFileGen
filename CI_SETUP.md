@@ -52,7 +52,6 @@ git push
 ### Test Matrix
 
 Tests run on multiple Python versions in parallel:
-- Python 3.9
 - Python 3.10
 - Python 3.11
 - Python 3.12
@@ -84,7 +83,6 @@ Runs on every push/PR:
 ### Artifacts
 
 Test outputs are saved as artifacts for 7 days:
-- `apsim-test-results-py3.9` (sample outputs from Python 3.9)
 - `apsim-test-results-py3.10` (sample outputs from Python 3.10)
 - `apsim-test-results-py3.11` (sample outputs from Python 3.11)
 - `apsim-test-results-py3.12` (sample outputs from Python 3.12)
@@ -104,7 +102,7 @@ Edit `.github/workflows/apsim-tests.yml`:
 ```yaml
 strategy:
   matrix:
-    python-version: ['3.9', '3.12']  # Test only 3.9 and 3.12
+    python-version: ['3.10', '3.12']  # Test only 3.10 and 3.12
 ```
 
 ### Skip CI for Specific Commits

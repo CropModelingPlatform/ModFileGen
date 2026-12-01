@@ -16,8 +16,10 @@ Date: 2024-2026
 from modfilegen.converter import Converter
 import os
 import pandas as pd
+from modfilegen import text_files
 import json
 import traceback
+from modfilegen.paths import path_parts
 
 
 class ApsimInitConverter(Converter):
@@ -51,7 +53,7 @@ class ApsimInitConverter(Converter):
             str: JSON content for the initialization
         """
         # Parse simulation info from directory path
-        ST = directory_path.split(os.sep)
+        ST = path_parts(directory_path)
         id_sim = ST[-3] if len(ST) >= 3 else ST[-1]
         id_point = ST[-2] if len(ST) >= 2 else None
         
@@ -114,7 +116,7 @@ class ApsimInitConverter(Converter):
             init_structure = self._build_init_structure(row, soil_layers, defaults, **kwargs)
             
             # Save to file
-            with open(output_apsimx, 'w') as f:
+            with open(output_apsimx, 'w', **text_files.WRITE) as f:
                 json.dump(init_structure, f, indent=2)
             
             print(f"✓ Created initialization file: {output_apsimx}")
@@ -527,7 +529,7 @@ class ApsimInitConverter(Converter):
         """
         init_structure = self._build_init_structure(None, [], {}, **kwargs)
         
-        with open(output_apsimx, 'w') as f:
+        with open(output_apsimx, 'w', **text_files.WRITE) as f:
             json.dump(init_structure, f, indent=2)
         
         print(f"✓ Created initialization file: {output_apsimx}")

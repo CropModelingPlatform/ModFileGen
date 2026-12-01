@@ -23,9 +23,23 @@ _MISSING_CODE = format(-99, "6.0f")
 FAO_DRAINAGE_SLDR = {1: 0.01, 2: 0.05, 3: 0.25, 4: 0.40, 5: 0.60, 6: 0.75, 7: 0.85}
 # source: https://repositorio.upf.br/server/api/core/bitstreams/63c040a1-2aef-434f-b6b8-144abadbd120/content
 
+#: What DSSAT writes where a soil property was not measured. Every reader
+#: of a .SOL understands it; ``nan`` is understood by none.
+NOT_MEASURED = -99.0
+
+
 def _number(value):
-    """SQLite NULL is written as nan, as when soils were read with pandas."""
-    return float("nan") if pd.isna(value) else value
+    """A value DSSAT can read, or its own missing marker.
+
+    This used to write ``nan`` for a SQLite NULL, "as when soils were read
+    with pandas" -- and a ``nan`` in a fixed-width field is read by
+    position like any number. An imported soil whose ``SLCF`` is not
+    measured put ``nan`` in the file, DSSAT carried it into the layer
+    interpolation, and ``LMATCH.for:65`` divided by it: a floating-point
+    exception, no ERROR.OUT, exit 136. The fixture never showed it
+    because its soils have every column filled.
+    """
+    return NOT_MEASURED if pd.isna(value) else value
 
 
 def fine_earth_fraction(coarse_fragments):
@@ -39,6 +53,27 @@ def fine_earth_fraction(coarse_fragments):
             f"not {coarse_fragments!r}"
         )
     return 1.0 - coarse_fragments / 100.0
+
+
+def profile_header(id_soil, site_code, texture, total_depth):
+    """The ``*`` line that introduces a profile in a ``.SOL``.
+
+    ``IPSOIL_Inp.for:626`` reads it with ``1X,A10,2X,A11,1X,A5,1X,F5.0,1X,A50``:
+    the pedon code, the data source, the texture class, the profile depth
+    and the profile name, each at a fixed position and with no ruler to
+    announce them. Writing the code alone left the four other fields blank,
+    so every generated profile declared a depth of zero -- DSSAT echoes
+    ``SLDP`` in OVERVIEW.OUT, SOILDYN reads it back, and the file could not
+    be read again by our own importer.
+
+    MasterInput holds the texture class (``Soil.SoilTextureType``) and the
+    profile depth (``Soil.SoilTotalDepth``); it keeps no data source, so
+    ``SLSOUR`` is DSSAT's own missing marker. ``SLDESC`` names the soil the
+    profile came from, which is what makes a generated file traceable.
+    """
+    texture = "-99" if pd.isna(texture) else str(texture)[:5]
+    depth = NOT_MEASURED if pd.isna(total_depth) else float(total_depth)
+    return f"*{site_code:<10}  {'-99':<11} {texture:<5} {depth:5.0f} {id_soil}\n"
 
 
 def drainage_rate(site, soil, has_override):
@@ -141,7 +176,9 @@ class DssatSoilConverter(Converter):
         site_code = f"XX{str(id_mangt)[:4]}0101"
         lines = [
             "*SOILS: DSSAT Soil Input File\n",
-            f"*{site_code}\n",
+            profile_header(
+                id_soil, site_code, soil.get("soiltexturetype"),
+                soil.get("soiltotaldepth")),
             "@SITE        COUNTRY          LAT     LONG SCS FAMILY\n",
             v_fmt["SITE"].format(site_code)
             + v_fmt["COUNTRY"].format(site["country"])
