@@ -48,7 +48,7 @@ jobs:
       - name: Install the package and test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -e ".[dev]" "ninja>=1.10"
 
       - name: Where DSSAT goes
         # Kept short deliberately. `make install` writes this prefix into
@@ -74,7 +74,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.DSSAT_ROOT }}
-          key: dssat-${{ runner.os }}-${{ env.DSSAT_V47_TAG }}-${{ env.DSSAT_V48_TAG }}
+          key: dssat-ninja-gcc13-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.DSSAT_V47_TAG }}-${{ env.DSSAT_V48_TAG }}
 
       - name: Set up Fortran
         if: steps.dssat-cache.outputs.cache-hit != 'true'
@@ -98,7 +98,8 @@ jobs:
               "https://github.com/DSSAT/dssat-csm-os/archive/refs/tags/${tag}.zip"
             unzip -q "${RUNNER_TEMP}/${major}.zip" -d "$work"
             source_dir="$(find "$work" -maxdepth 1 -mindepth 1 -type d | head -1)"
-            cmake -S "$source_dir" -B "${work}/build" \
+            cmake -G Ninja -S "$source_dir" -B "${work}/build" \
+              -DCMAKE_Fortran_COMPILER="${FC:-gfortran}" \
               -DCMAKE_INSTALL_PREFIX="${DSSAT_ROOT}/${major}" \
               -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
               -DCMAKE_BUILD_TYPE=Release

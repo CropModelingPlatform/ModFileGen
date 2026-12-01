@@ -1827,6 +1827,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Build DSSAT integration engines with Ninja and the explicit Fortran
+  compiler from setup-fortran instead of the Windows Visual Studio default;
+  install Ninja and version the engine cache by toolchain and architecture.
+
 - [x] Install the `dev` extra in DSSAT integration CI too: pytest
   collects every test module before applying `-m integration`, so workbook
   test imports need openpyxl even when those tests are deselected.
