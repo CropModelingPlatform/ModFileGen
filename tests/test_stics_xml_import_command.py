@@ -10,7 +10,10 @@ import sqlite3
 
 import pytest
 
+from types import SimpleNamespace
+
 from modfilegen import cli
+from modfilegen import stics_import_command
 from modfilegen.parameter_resolver import ParameterResolver
 from modfilegen.Importer.SticsImporter import identity
 
@@ -201,6 +204,60 @@ def test_a_shared_soil_is_stored_once_however_many_usms_stand_on_it(
     assert len(soils) == len({soil["IdSoil"] for soil in soils})
     assert len(points) == len({point["idPoint"] for point in points})
     assert len(points) <= 48
+
+
+# --- where a plant file is looked for ---------------------------------------
+
+
+PLANT_FILE = """<fichierplt nom="cowpea">
+  <tv nom="variete">
+    <variete nom="kvx74511P"/>
+    <variete nom="Melakh"/>
+  </tv>
+</fichierplt>
+"""
+
+
+def test_a_plant_file_inside_the_workspace_is_found(tmp_path):
+    """``plant/`` sits on either side of the workspace, so both are searched.
+
+    Under a JavaSTICS installation the workspace is a sibling of ``plant/``:
+    all 36 plant files of ``example`` are in ``JavaSTICS-v11.0.0/plant``. A
+    migrated workspace carries its own instead -- ``stics_data_v11`` holds
+    ``usms.xml`` and ``plant/cowpea_plt.xml`` together -- and looking only
+    beside it left ``Sorghum_intercropping_F120`` with an unnamed cultivar
+    while the file it named was one directory down.
+    """
+    workspace = SimpleNamespace(directory=tmp_path / "stics_data_v11")
+    own = workspace.directory / "plant"
+    own.mkdir(parents=True)
+    (own / "cowpea_plt.xml").write_text(PLANT_FILE, encoding="utf-8")
+
+    directories = stics_import_command.plant_directories(workspace)
+    assert directories == (
+        workspace.directory, own, workspace.directory.parent / "plant")
+
+    notes = []
+    name = stics_import_command._named_cultivar(
+        directories, "cowpea_plt.xml", 2, "Sorghum_intercropping_F120", notes)
+
+    assert (name, notes) == ("Melakh", [])
+
+
+def test_a_plant_file_nowhere_leaves_the_cultivar_unnamed_and_says_so(tmp_path):
+    """A missing plant file costs the name and not the USM: the name makes a
+    row readable, not the simulation run."""
+    workspace = SimpleNamespace(directory=tmp_path / "stics_data_v11")
+    notes = []
+
+    name = stics_import_command._named_cultivar(
+        stics_import_command.plant_directories(workspace),
+        "cowpea_plt.xml", 2, "Sorghum_intercropping_F120", notes)
+
+    assert name is None
+    assert len(notes) == 1
+    assert "no cowpea_plt.xml in" in notes[0]
+    assert str(workspace.directory / "plant") in notes[0]
 
 
 # --- the dictionary reference and the differences from it -------------------

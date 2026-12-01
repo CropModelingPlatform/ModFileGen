@@ -115,10 +115,22 @@ def plant_directories(workspace: Workspace, given: Optional[Path] = None):
     A workspace names its plant files and does not hold them: all 36 of
     JavaSTICS' ``example`` live in the installation's ``plant/``
     directory, none in the workspace itself.
+
+    ``plant/`` is looked for on both sides of the workspace, because the
+    two layouts in use put it in different places. Under a JavaSTICS
+    installation the workspace is a sibling of ``plant/``, so it is the
+    parent's. A migrated workspace carries its own: ``stics_data_v11``
+    holds ``usms.xml`` and ``plant/cowpea_plt.xml`` together, and looking
+    only beside it left ``Sorghum_intercropping_F120`` with an unnamed
+    cultivar while the file it named was one directory down.
     """
     if given is not None:
         return (Path(given),)
-    return (workspace.directory, workspace.directory.parent / "plant")
+    return (
+        workspace.directory,
+        workspace.directory / "plant",
+        workspace.directory.parent / "plant",
+    )
 
 
 def _named_cultivar(directories, filename, index, usm_name, problems):
