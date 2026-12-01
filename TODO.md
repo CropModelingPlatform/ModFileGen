@@ -1827,6 +1827,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Install the `dev` extra in DSSAT integration CI too: pytest
+  collects every test module before applying `-m integration`, so workbook
+  test imports need openpyxl even when those tests are deselected.
+
 - [x] Configure legacy DSSAT releases in integration CI with
   `CMAKE_POLICY_VERSION_MINIMUM=3.5` so CMake 4 does not reject their
   historical minimum policy version before the Fortran build.
