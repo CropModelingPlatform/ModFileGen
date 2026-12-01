@@ -2391,6 +2391,45 @@ should be moved to an issue while retaining a short link here.
 
 ## STICS XML import
 
+- [x] **The STICS import goes through ModelsDictionary, and a stored value
+  is always a difference.** `--models-dictionary` is required, and
+  `Importer/SticsImporter/defaults.py` maps every non-plant parameter to
+  `Variables` (`model=sticsv11`, `Table`, `Champ`), `fictec1` and `fictec2`
+  kept apart for associated plants. The first imported value of a parameter
+  becomes `defaultValueOtherSource` and is then the common reference; a
+  later value equal to it writes nothing, and only a differing one becomes
+  a scoped override. The reference is deliberately not moved to the latest
+  value, which would change what every element already imported against it
+  resolves to. Both comparison and conversion go through
+  `ParameterResolver`, so the import and the exporters cannot read the
+  dictionary differently. The dictionary update and the experiment write
+  share one transaction, `imported_dictionary` being ATTACHed.
+
+  JavaSTICS' `example`, whole: **48 USMs imported, 0 refused, 330
+  baselines, 7988 values equal to one, 2039 overrides** -- 1118 crop
+  management, 322 soil, 270 initial conditions, 10 point -- and **0
+  parameters with no mapping**, which is the figure the mapping is worth.
+
+  One limit is reported rather than hidden. The v11 `ficini` writer emits
+  one root density and four zeroes, so a density profile cannot be carried
+  whole; the first horizon is kept and the rest is named on the output as
+  `kept in part`. Five of the example's USMs declare such a profile --
+  colza, fetuque, prairie, timothy, vigne -- and raising there would have
+  cost the whole workspace, since one refused USM writes nothing at all.
+
+- [ ] Decide what a second workspace imported into the same ModelsDictionary
+  should do with `defaultValueOtherSource`. The baseline is re-established
+  per import, so importing workspace B reinterprets the overrides workspace
+  A left in MasterInput. Within one workspace this cannot bite -- experiment
+  rows are replaced wholesale -- so the choice is between a dictionary
+  baseline fixed once and a baseline scoped per experiment.
+
+- [ ] Make explicit the invariant `defaults.py` relies on for a station
+  override: it takes `Coordinates` row 0 as the owning point, which holds
+  only because `_why_not_a_chain` refuses a succession whose seasons draw
+  weather from two stations. Assert it where it is used rather than leaving
+  it to be rediscovered.
+
 - [x] **`agriscale import --model stics` imports a workspace.** `usms.xml`
   is the index -- nothing else in a workspace lists the simulation units
   -- and each USM names its soil out of `sols.xml`, its initialisation,

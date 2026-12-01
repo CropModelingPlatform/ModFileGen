@@ -5,11 +5,13 @@ installed, and they are the same numbers the readers' own tests measure,
 so a row lost between reading and writing shows up here.
 """
 from pathlib import Path
+import shutil
 import sqlite3
 
 import pytest
 
 from modfilegen import cli
+from modfilegen.parameter_resolver import ParameterResolver
 from modfilegen.Importer.SticsImporter import identity
 
 EXAMPLE = Path("/mnt/d/docs/JavaSTICS-v11.0.0/example")
@@ -19,11 +21,29 @@ needs_example = pytest.mark.skipif(
 )
 
 
-def run(database, *extra):
-    return cli.main([
-        "import", str(EXAMPLE), "--model", "stics",
-        "--master-input", str(database), *map(str, extra),
-    ])
+@pytest.fixture
+def run(modelsdictionary_db, tmp_path):
+    """``agriscale import --model stics`` against a private dictionary copy.
+
+    The dictionary is not a read-only input any more: the import records each
+    parameter's first imported value in ``Variables.defaultValueOtherSource``,
+    so it is the reference every later value is compared against. The copy is
+    therefore per test, and ``run.dictionary`` is where an assertion looks for
+    the baselines the run established.
+    """
+    dictionary = Path(
+        shutil.copy2(modelsdictionary_db, tmp_path / "ModelsDictionary.db")
+    )
+
+    def invoke(database, *extra):
+        return cli.main([
+            "import", str(EXAMPLE), "--model", "stics",
+            "--master-input", str(database),
+            "--models-dictionary", str(dictionary), *map(str, extra),
+        ])
+
+    invoke.dictionary = dictionary
+    return invoke
 
 
 def counts(database, *tables):
@@ -48,7 +68,7 @@ def rows(database, query, *parameters):
 
 
 @needs_example
-def test_a_dry_run_reads_and_maps_and_writes_nothing(masterinput_copy, capsys):
+def test_a_dry_run_reads_and_maps_and_writes_nothing(run, masterinput_copy, capsys):
     before = counts(masterinput_copy, "SimUnitList", "RAclimateD")
 
     assert run(masterinput_copy, "--usm", "maize", "--dry-run") == 0
@@ -58,7 +78,7 @@ def test_a_dry_run_reads_and_maps_and_writes_nothing(masterinput_copy, capsys):
 
 
 @needs_example
-def test_one_usm_lands_whole(masterinput_copy):
+def test_one_usm_lands_whole(run, masterinput_copy):
     """Every file the USM names, read and written in one transaction."""
     assert run(masterinput_copy, "--usm", "maize") == 0
 
@@ -82,7 +102,7 @@ def test_one_usm_lands_whole(masterinput_copy):
 
 
 @needs_example
-def test_an_operation_becomes_an_offset_from_its_own_sowing(masterinput_copy):
+def test_an_operation_becomes_an_offset_from_its_own_sowing(run, masterinput_copy):
     """A technical file dates in days of year and MasterInput in days from
     sowing, so each one is converted against that file's own iplt0."""
     assert run(masterinput_copy, "--usm", "maize") == 0
@@ -103,7 +123,7 @@ def test_an_operation_becomes_an_offset_from_its_own_sowing(masterinput_copy):
 
 
 @needs_example
-def test_a_water_content_and_a_field_capacity_arrive_converted(masterinput_copy):
+def test_a_water_content_and_a_field_capacity_arrive_converted(run, masterinput_copy):
     """The two conversions of this import: a gravimetric water content
     becomes a percentage of available water, and a gravimetric field
     capacity becomes a volumetric one."""
@@ -125,7 +145,7 @@ def test_a_water_content_and_a_field_capacity_arrive_converted(masterinput_copy)
 
 
 @needs_example
-def test_an_intercrops_two_crops_are_two_plant_orders(masterinput_copy):
+def test_an_intercrops_two_crops_are_two_plant_orders(run, masterinput_copy):
     """An intercrop is in the file, unlike a rotation, and its two crops
     have a technical file each -- so each has its own policies, which is
     why the plant is part of a policy key."""
@@ -144,7 +164,7 @@ def test_an_intercrops_two_crops_are_two_plant_orders(masterinput_copy):
 
 
 @needs_example
-def test_the_whole_workspace_imports_with_its_observations(masterinput_copy):
+def test_the_whole_workspace_imports_with_its_observations(run, masterinput_copy):
     """48 USMs, and the observation counts the readers' tests measure --
     so a row lost between reading and writing shows up here."""
     before = counts(
@@ -168,7 +188,7 @@ def test_the_whole_workspace_imports_with_its_observations(masterinput_copy):
 
 @needs_example
 def test_a_shared_soil_is_stored_once_however_many_usms_stand_on_it(
-    masterinput_copy
+    run, masterinput_copy
 ):
     """31 stations and 32 soils serve the 48 USMs. Storing them per USM
     would lose the fact that they are one, and leave the repository
@@ -183,8 +203,82 @@ def test_a_shared_soil_is_stored_once_however_many_usms_stand_on_it(
     assert len(points) <= 48
 
 
+# --- the dictionary reference and the differences from it -------------------
+
+
 @needs_example
-def test_a_usm_the_workspace_does_not_have_is_refused(masterinput_copy, capsys):
+def test_the_first_soil_sets_the_reference_and_only_a_difference_is_stored(
+    run, masterinput_copy
+):
+    """One reference per parameter, and an override only where a value differs.
+
+    ``q0`` is 12 mm for solcanne and 25 mm for solbanane. SugarCane comes
+    first in ``usms.xml``, so its value becomes the dictionary reference in
+    ``defaultValueOtherSource`` and nothing else is written for that soil;
+    banana differs, so it -- and only it -- carries a row.
+
+    The reference is deliberately not moved to the latest value: doing so
+    would change what every soil already imported against it resolves to.
+    The last two assertions are the point of the whole arrangement, and the
+    only ones a reader should trust over the two above: each soil comes back
+    out holding the value its own file carried, through the same
+    ``ParameterResolver`` the exporters use.
+    """
+    assert run(masterinput_copy, "--usm", "SugarCane", "--usm", "banana") == 0
+
+    reference = rows(
+        run.dictionary,
+        "SELECT defaultValueOtherSource AS value FROM Variables"
+        " WHERE lower(model) = 'sticsv11' AND lower([Table]) = 'paramsol'"
+        " AND lower(Champ) = 'q0'")
+    assert [one["value"] for one in reference] == ["12.0000"]
+
+    overrides = rows(
+        masterinput_copy,
+        "SELECT IdSoil, Value FROM SoilParameterOverrides"
+        " WHERE lower(Model) = 'sticsv11'"
+        " AND lower(TargetTable) = 'paramsol'"
+        " AND lower(Parameter) = 'q0'")
+    assert [(one["IdSoil"], one["Value"]) for one in overrides] == [
+        (identity.soil("solbanane"), "25.0000")]
+
+    soils = [identity.soil("solcanne"), identity.soil("solbanane")]
+    master = sqlite3.connect(str(masterinput_copy))
+    dictionary = sqlite3.connect(str(run.dictionary))
+    try:
+        resolver = ParameterResolver(dictionary, master)
+        resolver.prefetch("sticsv11", ["paramsol"], soils)
+        resolved = [resolver.resolve("sticsv11", "paramsol", one)["q0"]
+                    for one in soils]
+    finally:
+        master.close()
+        dictionary.close()
+
+    assert resolved == [12.0, 25.0]
+
+
+@needs_example
+def test_a_density_profile_is_kept_in_part_and_said_so(run, masterinput_copy,
+                                                       capsys):
+    """Read whole, storable in part, and never silently.
+
+    ``timothy_ini.xml`` declares root densities for two horizons and the v11
+    writer emits one density and four zeroes, so the profile cannot be
+    carried. Refusing the USM would be worse than it looks: a refusal stops
+    the whole workspace being written, and five of the example's USMs declare
+    such a profile. The first horizon is kept, the rest is named on the
+    output, and the import still succeeds.
+    """
+    assert run(masterinput_copy, "--usm", "timothy") == 0
+
+    printed = capsys.readouterr().out
+    assert "kept in part: ficini.densinitial" in printed
+    assert "30.0" in printed and "15.0" in printed
+    assert counts(masterinput_copy, "SimUnitList")["SimUnitList"] == 1
+
+
+@needs_example
+def test_a_usm_the_workspace_does_not_have_is_refused(run, masterinput_copy, capsys):
     assert run(masterinput_copy, "--usm", "nosuchusm") == 2
     assert "no such USM in this workspace: nosuchusm" in capsys.readouterr().out
 
@@ -201,7 +295,7 @@ def test_a_directory_that_is_not_a_workspace_is_refused(tmp_path, capsys):
 
 
 @needs_example
-def test_a_succession_becomes_one_management_of_several_seasons(masterinput_copy):
+def test_a_succession_becomes_one_management_of_several_seasons(run, masterinput_copy):
     """The chaining is in no file of a workspace, so it is named here.
 
     demo_Wheat1 / demo_BareSoil2 / demo_maize3 is JavaSTICS' own
@@ -231,7 +325,7 @@ def test_a_succession_becomes_one_management_of_several_seasons(masterinput_copy
 
 
 @needs_example
-def test_a_season_never_sown_carries_no_sowing_date(masterinput_copy):
+def test_a_season_never_sown_carries_no_sowing_date(run, masterinput_copy):
     """iplt0 declares min 1 max 731 and 11 technical files of the example
     carry 999 -- bare soil, the same way CsurNsol writes a ratio nobody
     entered. Taken at face value it would sow a crop on day 999."""
@@ -262,7 +356,7 @@ def test_a_season_never_sown_carries_no_sowing_date(masterinput_copy):
 
 
 @needs_example
-def test_the_overlapping_weather_of_a_succession_is_written_once(masterinput_copy):
+def test_the_overlapping_weather_of_a_succession_is_written_once(run, masterinput_copy):
     """A succession's seasons overlap by construction: demo_Wheat1 runs
     1992 into 1993 and demo_BareSoil2 1993 into 1994, so 1993 would be
     written twice and refused as a duplicate identity."""
@@ -282,7 +376,7 @@ def test_the_overlapping_weather_of_a_succession_is_written_once(masterinput_cop
 
 
 @needs_example
-def test_a_chain_on_two_soils_is_refused_by_name(masterinput_copy, capsys):
+def test_a_chain_on_two_soils_is_refused_by_name(run, masterinput_copy, capsys):
     """A succession runs on one field. Checked rather than trusted,
     because Miscanthus_2006 to Miscanthus_2015 share a soil and a station
     over consecutive years and are ten independent simulations, so a
@@ -295,7 +389,7 @@ def test_a_chain_on_two_soils_is_refused_by_name(masterinput_copy, capsys):
 
 
 @needs_example
-def test_a_chain_whose_years_go_backwards_is_refused(masterinput_copy, capsys):
+def test_a_chain_whose_years_go_backwards_is_refused(run, masterinput_copy, capsys):
     assert run(masterinput_copy,
                "--successive", "demo_maize3,demo_BareSoil2") == 2
 
@@ -305,7 +399,7 @@ def test_a_chain_whose_years_go_backwards_is_refused(masterinput_copy, capsys):
 
 
 @needs_example
-def test_a_usm_cannot_be_in_two_successions(masterinput_copy, capsys):
+def test_a_usm_cannot_be_in_two_successions(run, masterinput_copy, capsys):
     assert run(masterinput_copy,
                "--successive", "demo_Wheat1,demo_BareSoil2",
                "--successive", "demo_BareSoil2,demo_maize3") == 2
@@ -313,13 +407,13 @@ def test_a_usm_cannot_be_in_two_successions(masterinput_copy, capsys):
 
 
 @needs_example
-def test_a_succession_of_one_is_refused(masterinput_copy, capsys):
+def test_a_succession_of_one_is_refused(run, masterinput_copy, capsys):
     assert run(masterinput_copy, "--successive", "maize") == 2
     assert "needs at least two" in capsys.readouterr().out
 
 
 @needs_example
-def test_a_chained_usm_is_not_also_imported_on_its_own(masterinput_copy):
+def test_a_chained_usm_is_not_also_imported_on_its_own(run, masterinput_copy):
     """A season belongs to one management."""
     assert run(masterinput_copy,
                "--successive", "demo_Wheat1,demo_BareSoil2,demo_maize3") == 0
@@ -335,7 +429,7 @@ def test_a_chained_usm_is_not_also_imported_on_its_own(masterinput_copy):
 
 
 @needs_example
-def test_the_sowing_density_arrives(masterinput_copy):
+def test_the_sowing_density_arrives(run, masterinput_copy):
     """densitesem, written straight across: the export formats sdens into
     it with no conversion, and an intercrop's two crops have one each."""
     assert run(masterinput_copy, "--usm", "maize",
@@ -355,7 +449,7 @@ def test_the_sowing_density_arrives(masterinput_copy):
 
 
 @needs_example
-def test_the_cultivar_is_named_from_both_files(masterinput_copy):
+def test_the_cultivar_is_named_from_both_files(run, masterinput_copy):
     """Neither file names the crop on its own: the technical file gives an
     index -- variete 4 -- and the plant file the varieties it counts in."""
     assert run(masterinput_copy, "--usm", "SugarCane", "--usm", "potato") == 0
@@ -405,7 +499,7 @@ def test_long_generated_keys_are_stable_bounded_and_distinct():
 
 
 @needs_example
-def test_replacement_preserves_catalogues_and_rolls_back_refused_workspace(masterinput_copy, monkeypatch):
+def test_replacement_preserves_catalogues_and_rolls_back_refused_workspace(run, masterinput_copy, monkeypatch):
     from modfilegen import stics_import_command
     with sqlite3.connect(masterinput_copy) as connection:
         catalogues = {table: connection.execute(f'SELECT * FROM {table}').fetchall()

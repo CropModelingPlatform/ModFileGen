@@ -28,6 +28,7 @@ import xml.etree.ElementTree as ET
 
 from modfilegen.Importer import repository
 from modfilegen.Importer.changeset import ChangeSet
+from modfilegen.Importer.SticsImporter.defaults import DefaultPlan
 from modfilegen.Importer.SticsImporter import identity
 from modfilegen.Importer.SticsImporter.climate import read_climate
 from modfilegen.Importer.SticsImporter.initial import read_initial_conditions
@@ -50,6 +51,7 @@ def add_arguments(parser):
     parser.add_argument(
         "--master-input", required=True, type=Path,
         help="the MasterInput database to write into")
+    parser.add_argument("--models-dictionary", required=True, type=Path)
     parser.add_argument(
         "--plants", type=Path, default=None,
         help="the directory holding the *_plt.xml files (default: the"
@@ -203,6 +205,10 @@ def perform(arguments, stream) -> int:
     except (OSError, ValueError, ET.ParseError) as error:
         print(f"the workspace could not be read: {error}", file=stream)
         return 2
+    dictionary_path = getattr(arguments, 'models_dictionary', None)
+    if not dictionary_path or not Path(dictionary_path).is_file():
+        print('STICS needs --models-dictionary pointing to an existing database', file=stream)
+        return 2
     database = Path(arguments.master_input)
     if not database.is_file():
         print(f"no such MasterInput database: {database}", file=stream)
@@ -260,10 +266,18 @@ def perform(arguments, stream) -> int:
 
     name = identity.experiment(Path(arguments.workspace).resolve().name)
     connection = sqlite3.connect(str(database))
+    if database.resolve() == Path(dictionary_path).resolve():
+        connection.close()
+        print('MasterInput and ModelsDictionary must be separate files', file=stream)
+        return 2
+    dictionary = sqlite3.connect(str(dictionary_path))
+    plan = None
     imported = refused = 0
     totals = {}
     pending = {}
     try:
+        plan = DefaultPlan(dictionary, connection)
+        plan.general(workspace.directory if hasattr(workspace, 'directory') else Path(arguments.workspace))
         work = [(usm.name, [usm], None) for usm in usms]
         work += [(name, members, name) for name, members in chains]
         for label, members, management in work:
@@ -276,6 +290,7 @@ def perform(arguments, stream) -> int:
                 for note in notes:
                     print(f"  {note}", file=stream)
                 change = map_simulation(seasons, name, management)
+                plan.simulation(seasons, change)
                 # Plan the complete workspace before replacing any existing data.
                 batch = {}
                 for row in change.all_rows():
@@ -300,17 +315,40 @@ def perform(arguments, stream) -> int:
                   f"{' (dry run)' if arguments.dry_run else ''}", file=stream)
         if not arguments.dry_run and not refused:
             try:
+                connection.execute('ATTACH DATABASE ? AS imported_dictionary', (str(dictionary_path),))
+                connection.execute('BEGIN')
+                plan.publish(connection)
                 totals = repository.write(
-                    ChangeSet(name, rows=tuple(pending.values())), connection,
+                    ChangeSet(name, rows=tuple(pending.values()) + tuple(plan.rows.values())), connection,
                     arguments.replace, clear_existing=True,
                 )
                 print("  replaced previous experiment data and outputs; reference catalogues retained", file=stream)
             except (ValueError, sqlite3.Error, repository.Conflict) as error:
+                connection.rollback()
                 print(f"workspace not imported -- {error}", file=stream)
                 return 1
         elif refused and not arguments.dry_run:
             print("workspace not written: an USM was refused; previous data retained", file=stream)
+        from collections import Counter
+        summary = Counter(e['state'] for e in plan.events)
+        print('  dictionary parameters: ' + ', '.join(f'{n} {state}' for state, n in sorted(summary.items())), file=stream)
+        # Explicitly expose unsupported source values; no silent coverage claim.
+        for event in plan.events:
+            if event['state'] == 'unmapped':
+                print(f"  unmapped: {event['table']}.{event['parameter']} ({event['source']})", file=stream)
+            elif event['state'] == 'partial':
+                # Read whole, storable in part: the first value is kept and the
+                # rest is named here, so the loss is on the record.
+                print(f"  kept in part: {event['table']}.{event['parameter']}"
+                      f" = {event['value']} ({event['source']})", file=stream)
+    except (ValueError, sqlite3.Error, ET.ParseError, OSError) as error:
+        connection.rollback()
+        print(f"workspace not imported -- {error}", file=stream)
+        return 1
     finally:
+        if plan is not None:
+            plan.close()
+        dictionary.close()
         connection.close()
 
     print(f"{imported} USM(s) imported, {refused} refused", file=stream)

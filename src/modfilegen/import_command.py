@@ -63,7 +63,7 @@ def add_arguments(parser):
     )
     parser.add_argument(
         "--models-dictionary",
-        help="the ModelsDictionary (DSSAT: required)",
+        help="the ModelsDictionary database (required for DSSAT and STICS)",
     )
     parser.add_argument(
         "--soil",
