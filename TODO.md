@@ -1831,6 +1831,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Store the STICS variety position (1-based technical-file variete)
+  in ListCultivars.idcultivarStics, keeping the variety name in CodCultivar;
+  verify the imported index against source technical and plant files.
+
 - [x] Apply full experiment replacement to STICS workspace imports in one
   transaction; retain Models reference rows, replace ListCultivars/ListCultOption,
   clear observations and outputs, and preserve prior data on a refused USM.

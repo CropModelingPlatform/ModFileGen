@@ -293,7 +293,8 @@ def map_simulation(
               "CodePSpecies": cultivar_id,
               "SpeciesName": species,
               "CodCultivar": variety,
-              "idcultivarStics": variety,
+              "idcultivarStics": (technical.variety_index
+                                  if technical is not None else None),
           }, key=("IdCultivar",))
           builder.add_row("ListCultOption", {
               "CodePSpecies": cultivar_id,

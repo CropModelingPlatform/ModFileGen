@@ -370,6 +370,21 @@ def test_the_cultivar_is_named_from_both_files(masterinput_copy):
     assert named["SugarCane_CU1"] == "R570"
     assert named["potato_CU1"] == "bintje"
 
+    from modfilegen.Importer.SticsImporter.workspace import read_workspace
+    from modfilegen.stics_import_command import read_usm_sources
+    workspace = read_workspace(EXAMPLE)
+    for usm in workspace.usms:
+        if usm.name not in ('SugarCane', 'potato'):
+            continue
+        sources = read_usm_sources(workspace, usm, None, [])
+        expected = sources.technical[0].variety_index
+        stored = rows(masterinput_copy,
+                      'SELECT idcultivarStics FROM ListCultivars WHERE IdCultivar = ?',
+                      identity.cultivar(usm.name, 1))[0]['idcultivarStics']
+        assert int(stored) == expected
+        assert str(stored) != named[identity.cultivar(usm.name, 1)]
+
+
 
 def test_long_generated_keys_are_stable_bounded_and_distinct():
     name = 'Sorghum_intercropping_F120'
