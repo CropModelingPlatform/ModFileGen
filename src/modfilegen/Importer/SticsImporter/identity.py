@@ -13,6 +13,8 @@ one soil forty-eight times and lose the fact that they are one.
 """
 from __future__ import annotations
 
+from hashlib import sha256
+
 __all__ = [
     "MAX_KEY",
     "management",
@@ -41,6 +43,19 @@ def _checked(value: str, limit: int = 50) -> str:
     return value
 
 
+def _generated(value: str, limit: int = 30) -> str:
+    """Keep short generated keys; shorten long keys with their full-value hash.
+
+    The digest includes every suffix (plant, family and operation number),
+    so names sharing a prefix do not collapse through plain truncation.
+    Existing repository collision checks remain the final safeguard.
+    """
+    if len(value) <= limit:
+        return value
+    digest = sha256(value.encode('utf-8')).hexdigest()[:16]
+    return value[:limit - len(digest) - 1] + '_' + digest
+
+
 def experiment(workspace_name: str) -> str:
     """The workspace, which is what one import covers."""
     return _checked(workspace_name)
@@ -55,7 +70,7 @@ def management(usm: str) -> str:
     declared afterwards by giving one management several ``SeasonOrder``
     rows.
     """
-    return _checked(usm, 30)
+    return _generated(usm)
 
 
 def initial_conditions(usm: str) -> str:
@@ -67,7 +82,7 @@ def initial_conditions(usm: str) -> str:
     conditions. The DSSAT import learned the same thing from
     ``GLOB1632.LTX``.
     """
-    return _checked(f"{usm}_IC", 30)
+    return _generated(f"{usm}_IC", 30)
 
 
 def policy(usm: str, kind: str, dominance: int = 1) -> str:
@@ -85,12 +100,12 @@ def policy(usm: str, kind: str, dominance: int = 1) -> str:
     key and not only an intercrop's, because a key that changes shape
     with the data is a key nobody can look up.
     """
-    return _checked(f"{usm}_{kind}{dominance}", 30)
+    return _generated(f"{usm}_{kind}{dominance}", 30)
 
 
 def operation(usm: str, kind: str, dominance: int, number: int) -> str:
     """The ``number``-th application of one plant's policy."""
-    return _checked(f"{usm}_{kind}{dominance}_{number}", 30)
+    return _generated(f"{usm}_{kind}{dominance}_{number}", 30)
 
 
 def point(station: str) -> str:
@@ -115,7 +130,7 @@ def cultivar(usm: str, dominance: int) -> str:
     species and the technical file picks one by position, so what a USM
     grows is a property of the USM and not of the file.
     """
-    return _checked(f"{usm}_CU{dominance}", 30)
+    return _generated(f"{usm}_CU{dominance}", 30)
 
 
 def simulation(usm: str, start_year: int) -> str:
@@ -123,4 +138,4 @@ def simulation(usm: str, start_year: int) -> str:
     name already identifies the simulation, so the year is enough to say
     which run of it this is.
     """
-    return _checked(f"{usm}_{start_year}", 30)
+    return _generated(f"{usm}_{start_year}", 30)

@@ -32,7 +32,7 @@ class Conflict(ValueError):
 
 
 # Experiment data, including dependent lookups populated by the import.
-# Models and SoilTypes are reference catalogues and keep their contents.
+# Models and SoilTypes retain their contents; imported cultivar lists are replaced.
 EXPERIMENT_TABLES = frozenset(name.lower() for name in (
     "GeneralInformation", "SimUnitList", "CropManagement",
     "CropManagementParameterOverrides", "InitialConditions",
@@ -43,8 +43,8 @@ EXPERIMENT_TABLES = frozenset(name.lower() for name in (
     "OperationParameterOverrides", "Coordinates", "Coordinate_years",
     "RAclimateD", "PointParameterOverrides", "Soil", "SoilLayers",
     "SoilParameterOverrides", "ListCultivars", "ListCultOption",
-    "ListResidues", "RunoffTypes", "SimulationOptions", "dailyobs",
-    "SummaryOutput", "SticsProfile", "OutputSynt",
+    "dailyobs",
+    "SummaryOutput", "SticsProfile", "OutputSynt", "PhenologyObs", "ObservationSeries",
 ))
 
 
@@ -168,7 +168,10 @@ def write(
             connection.execute("PRAGMA defer_foreign_keys = ON")
             _clear_experiment(connection)
             for row in change.all_rows():
-                _insert(connection, row)
+                if _existing(connection, row) is None:
+                    _insert(connection, row)
+                else:
+                    _update(connection, row)
                 written[row.table] = written.get(row.table, 0) + 1
         return written
 

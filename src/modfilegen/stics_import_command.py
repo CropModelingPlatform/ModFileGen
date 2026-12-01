@@ -15,9 +15,9 @@ chaining a rotation would need is not recorded anywhere in a workspace
 afterwards in MasterInput. An intercrop is different: it is in the file,
 and becomes a second ``PlantOrder`` of the same season.
 
-One USM failing does not stop the others: it is reported with its reason
-and the rest are imported, which is what makes a 48-USM workspace usable
-while one of its files is wrong.
+All selected USMs are validated before writing. A refused USM leaves the
+previous database unchanged. Successful imports replace experiment data and
+outputs together, retaining reference catalogues.
 """
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from typing import List, Optional, Tuple
 import xml.etree.ElementTree as ET
 
 from modfilegen.Importer import repository
+from modfilegen.Importer.changeset import ChangeSet
 from modfilegen.Importer.SticsImporter import identity
 from modfilegen.Importer.SticsImporter.climate import read_climate
 from modfilegen.Importer.SticsImporter.initial import read_initial_conditions
@@ -261,6 +262,7 @@ def perform(arguments, stream) -> int:
     connection = sqlite3.connect(str(database))
     imported = refused = 0
     totals = {}
+    pending = {}
     try:
         work = [(usm.name, [usm], None) for usm in usms]
         work += [(name, members, name) for name, members in chains]
@@ -274,9 +276,16 @@ def perform(arguments, stream) -> int:
                 for note in notes:
                     print(f"  {note}", file=stream)
                 change = map_simulation(seasons, name, management)
-                written = repository.write(
-                    change, connection, arguments.replace,
-                ) if not arguments.dry_run else {}
+                # Plan the complete workspace before replacing any existing data.
+                batch = {}
+                for row in change.all_rows():
+                    key = (row.table, row.identity())
+                    previous = pending.get(key)
+                    if previous is not None and previous.values != row.values:
+                        raise ValueError(f'conflicting workspace row: {key}')
+                    batch[key] = row
+                pending.update(batch)
+                written = {}
             except (OSError, ValueError, KeyError, sqlite3.Error,
                     ET.ParseError, repository.Conflict) as error:
                 refused += 1
@@ -289,10 +298,22 @@ def perform(arguments, stream) -> int:
                 f", {len(members)} seasons" if len(members) > 1 else "")
             print(f"  {label}: {len(change)} row(s){seasons_note}"
                   f"{' (dry run)' if arguments.dry_run else ''}", file=stream)
+        if not arguments.dry_run and not refused:
+            try:
+                totals = repository.write(
+                    ChangeSet(name, rows=tuple(pending.values())), connection,
+                    arguments.replace, clear_existing=True,
+                )
+                print("  replaced previous experiment data and outputs; reference catalogues retained", file=stream)
+            except (ValueError, sqlite3.Error, repository.Conflict) as error:
+                print(f"workspace not imported -- {error}", file=stream)
+                return 1
+        elif refused and not arguments.dry_run:
+            print("workspace not written: an USM was refused; previous data retained", file=stream)
     finally:
         connection.close()
 
     print(f"{imported} USM(s) imported, {refused} refused", file=stream)
     for table, count in sorted(totals.items(), key=lambda item: -item[1]):
         print(f"  {count:8}  {table}", file=stream)
-    return 1 if refused and not imported else 0
+    return 1 if refused else 0

@@ -156,7 +156,7 @@ def test_the_whole_workspace_imports_with_its_observations(masterinput_copy):
     after = counts(
         masterinput_copy, "SimUnitList", "CropManagement", "PhenologyObs",
         "ObservationSeries", "IrrigationFOperations")
-    added = {name: after[name] - before[name] for name in after}
+    added = after  # A workspace replaces all previous experiment rows.
 
     assert added["SimUnitList"] == 48
     # 48 USMs and one intercrop, which is two crop-seasons.
@@ -369,3 +369,62 @@ def test_the_cultivar_is_named_from_both_files(masterinput_copy):
 
     assert named["SugarCane_CU1"] == "R570"
     assert named["potato_CU1"] == "bintje"
+
+    from modfilegen.Importer.SticsImporter.workspace import read_workspace
+    from modfilegen.stics_import_command import read_usm_sources
+    workspace = read_workspace(EXAMPLE)
+    for usm in workspace.usms:
+        if usm.name not in ('SugarCane', 'potato'):
+            continue
+        sources = read_usm_sources(workspace, usm, None, [])
+        expected = sources.technical[0].variety_index
+        stored = rows(masterinput_copy,
+                      'SELECT idcultivarStics FROM ListCultivars WHERE IdCultivar = ?',
+                      identity.cultivar(usm.name, 1))[0]['idcultivarStics']
+        assert int(stored) == expected
+        assert str(stored) != named[identity.cultivar(usm.name, 1)]
+
+
+
+def test_long_generated_keys_are_stable_bounded_and_distinct():
+    name = 'Sorghum_intercropping_F120'
+    key = identity.operation(name, 'MF', 1, 1)
+    assert len(key) <= 30
+    assert key == identity.operation(name, 'MF', 1, 1)
+    variants = {identity.operation(n, kind, plant, number)
+                for n in (name, name + '_other')
+                for kind in ('MF', 'MI') for plant in (1, 2)
+                for number in (1, 2)}
+    assert len(variants) == 16
+    for generated in (identity.management(name * 3),
+                      identity.initial_conditions(name * 3),
+                      identity.cultivar(name * 3, 1),
+                      identity.simulation(name * 3, 2018)):
+        assert len(generated) <= 30
+    assert identity.operation('short', 'MF', 1, 1) == 'short_MF1_1'
+
+
+@needs_example
+def test_replacement_preserves_catalogues_and_rolls_back_refused_workspace(masterinput_copy, monkeypatch):
+    from modfilegen import stics_import_command
+    with sqlite3.connect(masterinput_copy) as connection:
+        catalogues = {table: connection.execute(f'SELECT * FROM {table}').fetchall()
+                      for table in ('Models',)}
+    assert run(masterinput_copy, '--usm', 'maize') == 0
+    assert counts(masterinput_copy, 'SimUnitList')['SimUnitList'] == 1
+    assert counts(masterinput_copy, 'ListCultivars', 'ListCultOption') == {
+        'ListCultivars': 1, 'ListCultOption': 1}
+    with sqlite3.connect(masterinput_copy) as connection:
+        for table, original in catalogues.items():
+            current = connection.execute(f'SELECT * FROM {table}').fetchall()
+            assert all(row in current for row in original), table
+        before = list(connection.iterdump())
+    original_reader = stics_import_command.read_usm_sources
+    def failing_reader(workspace, usm, plants, notes):
+        if usm.name == 'maize':
+            raise ValueError('test refusal')
+        return original_reader(workspace, usm, plants, notes)
+    monkeypatch.setattr(stics_import_command, 'read_usm_sources', failing_reader)
+    assert run(masterinput_copy, '--usm', 'maize', '--usm', 'sorghum') == 1
+    with sqlite3.connect(masterinput_copy) as connection:
+        assert list(connection.iterdump()) == before
