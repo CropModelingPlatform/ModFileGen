@@ -20,6 +20,9 @@ TEMPLATES = {
     'initialisations': 'default/mais_ini.xml',
     'fichiertec': 'default/Mais_tec.xml', 'fichiersta': 'default/climaisj_sta.xml',
 }
+# Species names used when installations name plant files instead of sharing codes.
+PLANT_SPECIES_NAMES = {'nie': 'cowpea'}
+
 EMPTY_REFERENCES = {'', 'null', 'numm', '-99'}
 
 
@@ -48,10 +51,19 @@ def _template_for_plant(source, java, explicit):
     if explicit:
         return Path(explicit), 'explicit'
     code = source.findtext(".//param[@nom='codeplante']")
-    for path in sorted((java / 'plant').glob('*_plt.xml')):
+    candidates = sorted((java / 'plant').glob('*_plt.xml'))
+    for path in candidates:
         root = ET.parse(path).getroot()
         if root.findtext(".//param[@nom='codeplante']") == code:
             return path, 'same-codeplante'
+    species = PLANT_SPECIES_NAMES.get((code or '').strip().casefold())
+    if species:
+        matches = [p for p in candidates if p.stem.casefold() in
+                   (f'{species}_plt', f'proto_{species}_plt')]
+        if len(matches) > 1:
+            raise ValueError(f'ambiguous plant templates for {species}: {matches}')
+        if matches:
+            return matches[0], 'species-name-alias'
     # User-authorised template overlay: preserve species values from source;
     # new v11 parameters keep this structural template's stated defaults.
     return java / 'plant/corn_plt.xml', 'generic-structural-fallback'
@@ -92,8 +104,8 @@ def _general(source, template, destination):
 def migrate_workspace(source, javastics, destination, plant_template=None):
     """Migrate XML v10 to v11 and return the JSON-serialisable report.
 
-    No names, cultivar values, treatment names or workspace paths are
-    hard-coded. Source and JavaSTICS trees remain unchanged. An optional
+    Cultivar values, treatment names and workspace paths come from inputs.
+    Species aliases are maintained separately from parameter transfer. Source and JavaSTICS trees remain unchanged. An optional
     plant template overrides automatic same-species selection for all plants.
     This function does not run STICS and does not claim output equivalence.
     """
@@ -116,7 +128,10 @@ def migrate_workspace(source, javastics, destination, plant_template=None):
             try:
                 resolved = resolve_file(source, key)
             except ValueError:
-                resolved = resolve_file(source, target)
+                try:
+                    resolved = resolve_file(source, target)
+                except ValueError:
+                    resolved = resolve_file(java, target)
         else:
             resolved = resolve_file(source, key)
         references[target] = resolved
@@ -147,12 +162,12 @@ def migrate_workspace(source, javastics, destination, plant_template=None):
                 template, selection = java / TEMPLATES[root.tag], 'standard'
             merged, events = merge_xml(root, ET.parse(template).getroot())
             # JavaSTICS resolves plant filenames in its plant folder or workspace.
-            # A self-contained workspace uses plant/<filename> explicitly.
+            # USM references contain filenames; plant files stay in plant/.
             if root.tag == 'usms':
                 for node in merged.iter('fplt'):
                     if (node.text or '').strip().lower() not in EMPTY_REFERENCES:
                         reference = node.text.replace('\\', '/')
-                        node.text = reference if reference.startswith('plant/') else 'plant/' + reference
+                        node.text = Path(reference).name
             write_xml(merged, target)
             report['files'].append(dict(file=relative, action='migrated', template=str(template),
                                         selection=selection, counts=dict(Counter(e['state'] for e in events)), events=events))

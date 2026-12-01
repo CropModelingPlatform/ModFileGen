@@ -99,7 +99,7 @@ def test_complete_workspace_cli_and_inputs_unchanged(workspace):
     assert all(p.read_bytes()==content for p,content in before.items())
     usms = ET.parse(out/'usms.xml').getroot()
     assert usms.findtext('.//ftec') == 'Sorg_tec.xml'
-    assert (out/usms.findtext('.//fplt')).is_file()
+    assert (out/'plant'/usms.findtext('.//fplt')).is_file()
     assert ET.parse(out/'plant/cowpea.xml').findtext('.//param[@nom="codeplante"]') == 'nie'
     assert ET.parse(out/'param_gen.xml').findtext('.//param') == '42'
     assert (out/'crop.obs').read_bytes() == (source/'crop.obs').read_bytes()
@@ -138,7 +138,7 @@ def test_relative_plant_paths_and_root_plant_files(workspace, reference):
     if reference == 'cowpea.xml':
         (source/'plant/cowpea.xml').rename(source/'cowpea.xml')
     migrate_workspace(source,java,out)
-    assert ET.parse(out/'usms.xml').findtext('.//fplt') == 'plant/cowpea.xml'
+    assert ET.parse(out/'usms.xml').findtext('.//fplt') == 'cowpea.xml'
     assert (out/'plant/cowpea.xml').is_file()
 
 
@@ -154,3 +154,22 @@ def test_general_xml_takes_priority_over_engine_text(workspace):
     write(source/'param_gen.xml', ET.tostring(tree('<param nom="general">99</param>',root='fichierpar'),encoding='unicode'))
     migrate_workspace(source,java,out)
     assert ET.parse(out/'param_gen.xml').findtext('.//param')=='99'
+
+
+def test_cowpea_species_name_alias(workspace):
+    source, java, out = workspace
+    template = java/'plant/cowpea_plt.xml'
+    write(template, (java/'plant/corn_plt.xml').read_text().replace('>mai<', '>cowpea<'))
+    report = migrate_workspace(source, java, out)
+    plant = next(f for f in report['files'] if f['file'] == 'plant/cowpea.xml')
+    assert plant['template'] == str(template)
+    assert plant['selection'] == 'species-name-alias'
+    assert ET.parse(out/'plant/cowpea.xml').findtext('.//param[@nom="codeplante"]') == 'nie'
+
+
+def test_plant_reference_resolves_in_javastics(workspace):
+    source, java, out = workspace
+    (source/'plant/cowpea.xml').rename(java/'plant/cowpea.xml')
+    migrate_workspace(source, java, out)
+    assert ET.parse(out/'usms.xml').findtext('.//fplt') == 'cowpea.xml'
+    assert (out/'plant/cowpea.xml').is_file()

@@ -21,6 +21,10 @@ and linked to an issue or pull request when one exists.
 
 ## Next
 
+- [ ] Run the migrated Complex_formalisms_Antoine workspace through JavaSTICS
+  v11 with Java 17, review v11-only defaults (including cowpea's structural
+  template fallback), and validate model input acceptance and output behavior.
+
 - [ ] Correct the MasterInput schema foreign key from
   `InitialConditionsParameterOverrides.idIni` to `InitialConditions.idIni`:
   SQLite reports a foreign-key mismatch when enforcement is enabled.
@@ -1826,6 +1830,16 @@ and linked to an issue or pull request when one exists.
   expected outputs that a test asserts against, or delete them.
 
 ## Completed
+
+- [x] Resolve STICS migration species alias `nie` → `cowpea`, keep bare
+  filenames in USM `fplt`, and resolve source plants from the workspace
+  or JavaSTICS plant folder; cover these behaviors with unit tests.
+
+- [x] Add `agriscale stics-migrate`: source-independent XML v10-to-v11
+  template overlay with scoped varieties/options/operation tables, byte-copy
+  references, atomic workspace publication, JSON provenance and unit tests.
+  Verify all four USMs of Complex_formalisms_Antoine, retain Sorg_tec for
+  F120, preserve cowpea values and report the structural template fallback.
 
 - [x] Make the DSSAT Windows install workaround self-contained in the CI
   workflow, with no untracked helper dependency; leave Linux/macOS release

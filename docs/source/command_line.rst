@@ -537,3 +537,88 @@ Exit status is ``0`` for success, ``1`` for a conversion or file error, and
 ``2`` for invalid command syntax. Files are converted in order; if a later
 file fails, earlier converted files remain in the output directory. The
 standalone ``convert_stics_v9_cultivars_to_v11.py`` utility is still available.
+
+Migrating a STICS XML workspace from v10 to v11
+---------------------------------------------
+
+``agriscale stics-migrate`` overlays v10 XML values onto v11 templates.
+It does not require MasterInput or run a model engine. It creates a new,
+self-contained workspace and leaves the source and JavaSTICS installation
+unchanged.
+
+.. code-block:: powershell
+
+    agriscale stics-migrate "D:\atelier\Complex_formalisms_Antoine" --javastics "D:\Docs\JavaSTICS-v11.0.0" --out "data\Antoine_v11"
+
+.. code-block:: bash
+
+    agriscale stics-migrate /path/to/workspace_v10 --javastics /path/to/JavaSTICS-v11.0.0 --out data/workspace_v11
+
+The source must contain ``usms.xml`` with version ``10.0``, ``sols.xml``
+and its referenced files. Plant XML files are read from its ``plant/``
+subdirectory. The JavaSTICS directory supplies the models in ``default/``,
+``config/`` and ``plant/``. No personal or generated workspace under that
+installation is searched. The destination must not already exist and must
+be separate from both input trees.
+
+Transfer rules
+~~~~~~~~~~~~~~
+
+* The v11 template supplies XML structure, metadata, bounds and new values.
+* Matching v10 parameter values and option selections replace template values.
+  Matching uses XML context and semantic attributes, not child order.
+* Varieties, soils, USMs and intervention records are cloned from a template
+  exemplar, retaining source names, order and record counts. Empty source
+  intervention tables remain empty. A new template-only management family
+  does not introduce example interventions into the migrated experiment.
+* Parameters missing from the template are recorded as dropped. Parameters
+  absent from the source retain their template defaults. A unique named
+  parameter can move between sections within the same record; ambiguous
+  matches are not guessed. The known section rename ``supply of organic
+  residus`` to ``supply of organic residues`` is handled explicitly.
+* Climate, observation and LAI files referenced by the USMs are copied as
+  bytes. The current technical-file references are retained, even when a
+  treatment name suggests another scenario. Plant references contain only
+  the filename (for example ``sorghum_plt.xml``); files are stored in the
+  output workspace's ``plant/`` directory. Source plants are resolved in the
+  workspace root, its ``plant/`` directory, then JavaSTICS' ``plant/`` directory.
+* References differing only by case resolve only when unambiguous. Absolute
+  paths, parent traversal and symlinks escaping the source are refused.
+* Existing v10 ``param_gen.xml`` and ``param_newform.xml`` take priority.
+  Otherwise ``tempopar.sti`` and ``tempoparv6.sti``, when present, supply
+  values for these two general-parameter XML files. Repeated names are transferred
+  by occurrence, as in the existing general-parameter converter. Without
+  these text files the v11 general-parameter defaults are retained and
+  reported. Unreferenced XML files and old engine outputs are not copied.
+
+Plant-template selection
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+The first v11 plant template in filename order with the same ``codeplante``
+is selected. If none exists, the internal species alias ``nie`` → ``cowpea``
+looks for ``cowpea_plt.xml`` or ``proto_cowpea_plt.xml``; ambiguous matches
+are refused. If no corresponding template exists, ``plant/corn_plt.xml`` supplies the structural
+layout. This fallback is announced by the command and recorded in the
+report: it does not replace existing species values with maize values.
+Only additional v11 fields retain that template's defaults, which must be
+reviewed before scientific use. To choose another structural template:
+
+.. code-block:: bash
+
+    agriscale stics-migrate workspace_v10 --javastics JavaSTICS-v11.0.0 --plant-template custom_v11_plt.xml --out workspace_v11
+
+``--plant-template`` applies to all plant files in this invocation.
+
+Report and validation
+~~~~~~~~~~~~~~~~~~~~~
+
+``migration-report.json`` records each migrated file, its selected template,
+transfer counts and individual transferred, defaulted and dropped values.
+A failed migration discards its staging directory; no partial destination
+is published. Exit status is ``0`` for successful migration, ``1`` for a
+file or migration error and ``2`` for invalid command syntax.
+
+This is a structural migration. Matching names do not prove equivalent
+units, definitions or simulation results between model versions. Review the
+report's defaults and dropped values, then validate the generated workspace
+with JavaSTICS v11. The command does not claim identical v10/v11 outputs.
