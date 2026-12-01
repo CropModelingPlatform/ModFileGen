@@ -74,7 +74,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.DSSAT_ROOT }}
-          key: dssat-ninja-gcc13-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.DSSAT_V47_TAG }}-${{ env.DSSAT_V48_TAG }}
+          key: dssat-ninja-gcc13-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.DSSAT_V47_TAG }}-${{ env.DSSAT_V48_TAG }}
 
       - name: Set up Fortran
         if: steps.dssat-cache.outputs.cache-hit != 'true'
@@ -98,6 +98,9 @@ jobs:
               "https://github.com/DSSAT/dssat-csm-os/archive/refs/tags/${tag}.zip"
             unzip -q "${RUNNER_TEMP}/${major}.zip" -d "$work"
             source_dir="$(find "$work" -maxdepth 1 -mindepth 1 -type d | head -1)"
+            # Upstream creates run_dssat only outside Windows, but installs
+            # it unconditionally. Keep its install rule Unix-only too.
+            python .github/scripts/patch_dssat_install.py "$source_dir/CMakeLists.txt"
             cmake -G Ninja -S "$source_dir" -B "${work}/build" \
               -DCMAKE_Fortran_COMPILER="${FC:-gfortran}" \
               -DCMAKE_INSTALL_PREFIX="${DSSAT_ROOT}/${major}" \

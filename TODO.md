@@ -1827,6 +1827,10 @@ and linked to an issue or pull request when one exists.
 
 ## Completed
 
+- [x] Guard the Unix-only `run_dssat` install rule in downloaded DSSAT
+  release sources before CI builds; Windows runs the .exe directly and
+  must not install a launcher the upstream configuration does not create.
+
 - [x] Build DSSAT integration engines with Ninja and the explicit Fortran
   compiler from setup-fortran instead of the Windows Visual Studio default;
   install Ninja and version the engine cache by toolchain and architecture.
