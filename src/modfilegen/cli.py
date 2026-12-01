@@ -27,6 +27,7 @@ from modfilegen import (
     run_command,
     selftest,
     stics_xml_command,
+    stics_migrate_command,
 )
 from modfilegen.version import __version__
 
@@ -145,6 +146,10 @@ def build_parser():
 
 
 
+    stics_migrate_command.add_arguments(commands.add_parser(
+        "stics-migrate", help="migrate a STICS v10 XML workspace using v11 templates",
+    ))
+
     demo = commands.add_parser(
         "fixture", help="build the packaged demo databases"
     )
@@ -206,6 +211,9 @@ def main(argv=None):
         return stics_xml_command.perform(arguments, sys.stdout)
 
 
+
+    if arguments.command == "stics-migrate":
+        return stics_migrate_command.perform(arguments, sys.stdout)
 
     if arguments.command == "fixture":
         fixtures.write_demo(arguments.out, sys.stdout)
