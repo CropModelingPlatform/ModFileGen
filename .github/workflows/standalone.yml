@@ -66,8 +66,18 @@ jobs:
         # whole data mapping in one command: a missing entry in the spec
         # shows up as a FileNotFoundError that says nothing about
         # packaging, so it is worth asking plainly.
-        working-directory: ${{ runner.temp }}
-        run: ${{ github.workspace }}/dist/agriscale/agriscale selftest
+        #
+        # The path is taken from bash's own $PWD rather than from
+        # ${{ github.workspace }}: on Windows that expands to
+        # `D:\a\ModFileGen\ModFileGen`, and bash reads the backslashes as
+        # escapes, so the command became `D:aModFileGenModFileGen/...` and
+        # failed with exit code 127. `cd` happens inside the step for the
+        # same reason -- a `working-directory:` is fine, but then $PWD is no
+        # longer the workspace.
+        run: |
+          bundle="$PWD/dist/agriscale/agriscale"
+          cd "$HOME"
+          "$bundle" selftest
 
       - name: It does not mistake a worker's arguments for a command
         # The defect this guards against is invisible at one thread and
