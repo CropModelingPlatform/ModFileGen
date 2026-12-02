@@ -120,7 +120,24 @@ jobs:
         # and then fails on an import.
         #
         # Python does the zipping because `zip` is not on every runner.
+        #
+        # The launcher goes in first: it opens a shell with the folder on
+        # PATH, so a student types `agriscale` instead of a full path and
+        # nothing on their machine is changed. On Windows it is a .cmd and
+        # not the .ps1 one might expect, because PowerShell's
+        # ExecutionPolicy refuses an unsigned script downloaded from the
+        # internet by default. On macOS the extension has to be .command
+        # for Finder to run it on a double-click.
         run: |
+          if [ "${{ matrix.name }}" = windows ]; then
+            cp packaging/agriscale-shell.cmd dist/agriscale/
+          elif [ "${{ matrix.name }}" = macos ]; then
+            cp packaging/agriscale-shell.sh dist/agriscale/agriscale-shell.command
+            chmod +x dist/agriscale/agriscale-shell.command
+          else
+            cp packaging/agriscale-shell.sh dist/agriscale/
+            chmod +x dist/agriscale/agriscale-shell.sh
+          fi
           python -c "import shutil; shutil.make_archive('agriscale-${{ matrix.name }}', 'zip', 'dist', 'agriscale')"
           ls -l agriscale-${{ matrix.name }}.zip
 
@@ -166,9 +183,19 @@ jobs:
             | macOS | `agriscale-macos.zip` |
             | Linux | `agriscale-linux.zip` |
 
-            Unzip, open a terminal in the `agriscale` folder, and run
-            `agriscale selftest` (`agriscale\agriscale.exe selftest` on
-            Windows). It needs no model and no data: it rebuilds the demo
+            Unzip it somewhere it can stay, then **double-click
+            `agriscale-shell`** inside the folder (`.cmd` on Windows,
+            `.command` on macOS, `.sh` on Linux). It opens a terminal in
+            which `agriscale` is a command, so there is no path to type.
+            It installs nothing and changes nothing outside that window.
+
+            Then:
+
+            ```
+            agriscale selftest
+            ```
+
+            `selftest` needs no model and no data: it rebuilds the demo
             database from the files inside the bundle and compares digests,
             which answers the first question worth asking -- is this copy
             sound?
