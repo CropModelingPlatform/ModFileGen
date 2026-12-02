@@ -46,7 +46,37 @@ command itself.
 PyInstaller does not cross-compile. A Windows `.exe` is built on Windows
 and a macOS bundle on macOS, which is why
 `.github/workflows/standalone.yml` exists: GitHub lends the machines.
-Run it from the Actions tab, or push a `v*` tag, and collect the artifact.
+Run it from the Actions tab and collect the artifact, or push a `v*` tag,
+which also publishes a release.
+
+## Handing it to a class
+
+Push a tag:
+
+```
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+The workflow then attaches `agriscale-windows.zip`,
+`agriscale-macos.zip` and `agriscale-linux.zip` to a release, and the
+release page is the link to give the students.
+
+**Do not send them an Actions artifact.** It expires after 30 days, and
+GitHub requires an account to download one, which a class does not
+have. A release asset is public and permanent. That is the whole reason
+the workflow has a second job.
+
+Each zip holds one top-level `agriscale/` folder, so unzipping cannot
+scatter the parts -- which matters, because this is a `--onedir` build
+and the executable alone, without `_internal/` beside it, starts and
+then fails on an import.
+
+The zipping is done in the build job rather than left to
+`upload-artifact`, because an artifact does not carry a file's mode: a
+bundle uploaded as a directory comes back without its executable bit,
+and the macOS and Linux builds will not start. A mode stored inside a
+zip survives.
 
 By hand, on the target platform:
 

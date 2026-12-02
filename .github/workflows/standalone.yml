@@ -104,10 +104,85 @@ jobs:
             exit 1
           fi
 
+      # --- what comes out
+
+      - name: Zip it, with the folder kept whole
+        # Zipped here rather than left to upload-artifact, for two reasons.
+        #
+        # An artifact does not carry a file's mode, so a bundle uploaded as
+        # a directory comes back from `download-artifact` without its
+        # executable bit and the macOS and Linux builds will not start. A
+        # mode stored inside a zip survives the round trip.
+        #
+        # And the archive holds `agriscale/` as a single top-level folder,
+        # so unzipping cannot scatter the parts: this is a --onedir build
+        # and `agriscale.exe` alone, without `_internal/` beside it, starts
+        # and then fails on an import.
+        #
+        # Python does the zipping because `zip` is not on every runner.
+        run: |
+          python -c "import shutil; shutil.make_archive('agriscale-${{ matrix.name }}', 'zip', 'dist', 'agriscale')"
+          ls -l agriscale-${{ matrix.name }}.zip
+
       - uses: actions/upload-artifact@v4
         with:
-          # Uploaded as a directory: the action archives it, which avoids
-          # depending on a `zip` the Windows runner does not always have.
           name: agriscale-${{ matrix.name }}
-          path: dist/agriscale
+          path: agriscale-${{ matrix.name }}.zip
           retention-days: 30
+
+  # A release, because an artifact is the wrong way to hand this to a
+  # class: it expires after 30 days and GitHub requires an account to
+  # download one. A release asset is public and permanent.
+  #
+  # One job rather than a release step inside the matrix: three jobs
+  # creating the same release at the same time race each other.
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: agriscale-*
+          merge-multiple: true
+
+      - run: ls -l
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: agriscale-*.zip
+          # So a build that silently produced nothing fails here instead of
+          # publishing an empty release.
+          fail_on_unmatched_files: true
+          body: |
+            A standalone agriscale: unzip the folder and run it. No Python,
+            no pip, no environment, no administrator rights.
+
+            | | |
+            |---|---|
+            | Windows | `agriscale-windows.zip` |
+            | macOS | `agriscale-macos.zip` |
+            | Linux | `agriscale-linux.zip` |
+
+            Unzip, open a terminal in the `agriscale` folder, and run
+            `agriscale selftest` (`agriscale\agriscale.exe selftest` on
+            Windows). It needs no model and no data: it rebuilds the demo
+            database from the files inside the bundle and compares digests,
+            which answers the first question worth asking -- is this copy
+            sound?
+
+            **Keep the folder together.** The executable looks for
+            `_internal/` beside it.
+
+            **The model engine is not included.** `stics_modulo`, DSSAT,
+            APSIM and CELSIUS are separate programs with their own
+            licences; `agriscale engines` reports what it can and cannot
+            see. For STICS, unzip JavaSTICS and point `--executable` at
+            `JavaSTICS-v11.0.0/bin/stics_modulo.exe`.
+
+            **macOS**: the bundle is unsigned, so Gatekeeper refuses it on
+            first run. Right-click the executable and choose Open, or
+            `xattr -d com.apple.quarantine`. Signing needs an Apple
+            Developer account; see `docs/standalone_build.md`.
