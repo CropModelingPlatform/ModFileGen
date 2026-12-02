@@ -22,10 +22,14 @@ needs no installation: unzip it and point `--executable` at
 
 ## What the student does
 
-1. Unzip `agriscale-windows.zip` somewhere it can stay — `Documents`, a
-   USB stick, a network drive.
+1. **Right-click `agriscale-windows.zip` → Properties → tick Unblock**,
+   at the bottom of the General tab. Then extract it, somewhere it can
+   stay — `Documents`, a USB stick, a network drive.
 2. Double-click **`agriscale-shell.cmd`** inside the folder.
 3. `agriscale selftest`
+
+Step 1 is not optional advice, it is the step a class will otherwise get
+stuck on — see below.
 
 `selftest` needs no engine and no data. It rebuilds the demo database from
 the files inside the bundle and compares digests, so it answers the only
@@ -39,6 +43,44 @@ agriscale run --config modelconfig.yml
 
 and `agriscale run --write-config modelconfig.yml` writes a configuration
 file with every option and its default, generated from the command itself.
+
+### Unblock the zip first, or Windows asks about every file
+
+Windows marks anything downloaded from the internet with a
+`Zone.Identifier` stream, the *Mark of the Web*, and Explorer's own
+extractor **copies that mark onto every extracted file**. So the launcher
+comes out of the zip as a file "from another computer", and Windows
+refuses to run it without a confirmation:
+
+> The publisher could not be verified. Are you sure you want to run this
+> software? — Publisher: **Unknown publisher**
+
+It has nothing to do with what the script contains: a two-line `.cmd`
+gets the same dialog. It is only saying that no digital signature
+identifies who wrote it.
+
+The dialog is passable — **Run**, and untick "Always ask before opening
+this file" — but a class should not meet it at all, and unblocking the
+**zip** rather than the files is what prevents it: the mark is removed at
+the source and nothing extracted carries it. After the fact, in
+PowerShell:
+
+```powershell
+Get-ChildItem -Recurse C:\path\to\agriscale | Unblock-File
+```
+
+`Unblock-File` is a cmdlet and not a script, so ExecutionPolicy does not
+block it.
+
+**A file copied from a USB stick or a local network share never gets the
+mark.** Handing the folder out on site, rather than by download, avoids
+the question entirely — which for a workshop is the simplest answer.
+
+This is a nuisance, not a wall. The wall is AppLocker: an institution
+that forbids running an `.exe` outside `Program Files` will refuse the
+bundle with "Access is denied", and nothing on this side fixes that
+without a code-signing certificate in the organisation's name. Tell those
+machines apart with `whoami /groups | findstr /i applocker`.
 
 ### Why a launcher and not the PATH
 

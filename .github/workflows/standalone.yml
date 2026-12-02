@@ -183,7 +183,15 @@ jobs:
             | macOS | `agriscale-macos.zip` |
             | Linux | `agriscale-linux.zip` |
 
-            Unzip it somewhere it can stay, then **double-click
+            **On Windows, unblock the zip before extracting it**:
+            right-click it, Properties, and tick *Unblock* at the bottom
+            of the General tab. Windows marks every downloaded file, and
+            Explorer copies that mark onto everything it extracts, so
+            otherwise each file asks "The publisher could not be
+            verified" on first run. Unblocking the zip removes it from
+            everything inside at once.
+
+            Then unzip it somewhere it can stay and **double-click
             `agriscale-shell`** inside the folder (`.cmd` on Windows,
             `.command` on macOS, `.sh` on Linux). It opens a terminal in
             which `agriscale` is a command, so there is no path to type.
