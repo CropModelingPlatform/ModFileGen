@@ -22,10 +22,10 @@ needs no installation: unzip it and point `--executable` at
 
 ## What the student does
 
-1. Unzip `agriscale-windows.zip` anywhere — a USB stick, `Documents`, a
-   network drive.
-2. Open a terminal in that folder.
-3. `agriscale\agriscale.exe selftest`
+1. Unzip `agriscale-windows.zip` somewhere it can stay — `Documents`, a
+   USB stick, a network drive.
+2. Double-click **`agriscale-shell.cmd`** inside the folder.
+3. `agriscale selftest`
 
 `selftest` needs no engine and no data. It rebuilds the demo database from
 the files inside the bundle and compares digests, so it answers the only
@@ -34,12 +34,63 @@ question worth asking first: is this copy sound?
 Then, with a model to run:
 
 ```
-agriscale\agriscale.exe run --config modelconfig.yml
+agriscale run --config modelconfig.yml
 ```
 
-and `agriscale\agriscale.exe run --write-config modelconfig.yml` writes a
-configuration file with every option and its default, generated from the
-command itself.
+and `agriscale run --write-config modelconfig.yml` writes a configuration
+file with every option and its default, generated from the command itself.
+
+### Why a launcher and not the PATH
+
+Three steps and no path to type, which is the point: a student who has to
+write `C:\Users\...\agriscale\agriscale.exe` at every command will get it
+wrong, and a student told to edit their PATH has been given a durable
+change to their machine that they cannot undo.
+
+`agriscale-shell` puts its **own folder** on the PATH of the window it
+opens, and nothing else:
+
+* It installs nothing and changes nothing outside that window. Closing it
+  undoes everything.
+* It finds the folder from the script's own location (`%~dp0`, or
+  `dirname $0`), so moving or renaming the folder breaks nothing.
+* Each platform gets the extension its shell will run: `.cmd` on Windows,
+  `.command` on macOS — Finder runs that one on a double-click — and
+  `.sh` on Linux. The workflow copies the right one in before zipping.
+
+**It is a `.cmd` on Windows, deliberately, and not the PowerShell script
+one might expect.** PowerShell's ExecutionPolicy refuses an unsigned
+script downloaded from the internet by default, so a shipped `.ps1`
+fails with a message about signing that a class cannot be asked to work
+around. A `.cmd` is subject to no such policy.
+
+### If somebody does want a permanent PATH
+
+For a machine the student uses often, in PowerShell, once:
+
+```powershell
+$dir = "C:\Users\<name>\agriscale"
+$user = [Environment]::GetEnvironmentVariable('PATH', 'User')
+if ($user -notlike "*$dir*") {
+  [Environment]::SetEnvironmentVariable('PATH', "$user;$dir", 'User')
+}
+```
+
+Then reopen the terminal: a process reads its environment at start and
+never re-reads it. On macOS and Linux, `echo 'export
+PATH="$HOME/agriscale:$PATH"' >> ~/.zshrc`.
+
+**Do not use `setx PATH "%PATH%;..."`**, which is what most search
+results suggest. `%PATH%` is the machine and user variables already
+merged, so that command copies the whole system PATH into the user's own,
+and `setx` truncates at 1024 characters. It is a well-known way to break
+a PATH irreversibly. The lines above write only the User scope, need no
+administrator rights, and are idempotent.
+
+The folder must then stay where it was when it was added. A student who
+unzips into `Downloads`, sets the PATH, and later empties that folder
+gets `agriscale` as an unknown command, with nothing in the message to
+say why — which is the other reason the launcher is the default advice.
 
 ## Building it
 
