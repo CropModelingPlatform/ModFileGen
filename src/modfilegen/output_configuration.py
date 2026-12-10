@@ -96,17 +96,22 @@ def coerce_overflow(frame: Any) -> Dict[str, int]:
     column whose remaining values are all numeric: ``pla`` holds a plant
     code and must stay text. Returns the number of markers per column.
 
-    Without this a column such as ``Chumt`` arrives as ``object``, and
-    ``to_sql`` then creates it as TEXT. Worse, if an earlier simulation
-    created it as REAL, SQLite's type affinity stores the asterisks in it
-    without complaining, so the corruption is invisible until somebody
-    averages the column.
+    Without this a column such as ``Chumt`` arrives as text, and ``to_sql``
+    then creates it as TEXT. Worse, if an earlier simulation created it as
+    REAL, SQLite's type affinity stores the asterisks in it without
+    complaining, so the corruption is invisible until somebody averages the
+    column.
+
+    The columns to skip are the ones that are *already numeric*, not the
+    ones that are ``object``: pandas 3 gives a column of strings the ``str``
+    dtype rather than ``object``, and a test for ``object`` silently let
+    every marker through there while passing on pandas 2.
     """
     import pandas as pd
 
     counts: Dict[str, int] = {}
     for column in frame.columns:
-        if frame[column].dtype != object:
+        if pd.api.types.is_numeric_dtype(frame[column]):
             continue
         marked = frame[column].map(is_overflow)
         if not marked.any():
