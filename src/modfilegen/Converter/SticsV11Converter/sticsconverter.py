@@ -6,7 +6,8 @@ from modfilegen.converter import Converter
 from modfilegen.parameter_resolver import ParameterResolver
 from modfilegen.soil_repository import SoilDataRepository
 from modfilegen.irrigation_repository import IrrigationRepository
-from modfilegen.output_configuration import OutputConfiguration
+from modfilegen.output_configuration import (
+    DailyOutputConfiguration, OutputConfiguration, coerce_overflow)
 from . import sticstempoparv6converter, sticsficiniconverter, sticsnewtravailconverter, sticsparamsolconverter
 from . import sticstempoparconverter, sticsclimatconverter, sticsfictec1converter
 from . import sticsstationconverter, sticsficplt1converter
@@ -64,6 +65,22 @@ def create_df_daily(daily_file, idsim, season_order=1, plant_role=""):
     daily = pd.read_csv(daily_file, sep=";", skipinitialspace=True)
     daily.columns = [column.strip() for column in daily.columns]
     daily = daily.dropna(axis=1, how="all")
+    overflowed = coerce_overflow(daily)
+    if overflowed:
+        # STICS fills a field with asterisks when the value does not fit
+        # its format. Left as text the column arrives as `object` and
+        # `to_sql` makes it TEXT -- or, if an earlier simulation already
+        # created it as REAL, SQLite's type affinity stores the asterisks
+        # there without a word.
+        print(
+            "⚠️  daily output overflowed its format (********) in "
+            + ", ".join(
+                f"{column} ({count} day(s))"
+                for column, count in sorted(overflowed.items())
+            )
+            + f" for {idsim}; stored as missing, check for divergence",
+            flush=True,
+        )
     daily["jul"] = pd.to_numeric(daily["jul"], errors="raise").astype(int)
     daily.insert(0, "Texte", plant_role)
     daily.insert(0, "SeasonOrder", int(season_order))
@@ -149,6 +166,34 @@ def collect_profile_outputs(directory_path, key, idsim, season_order, is_mixed_c
 
 
 
+def model_files(package):
+    """`rap.mod`, `var.mod` and `prof.mod` for this run.
+
+    `var.mod` comes from the daily catalogue, which is the documented way
+    to choose the daily variables. A `var.mod` placed by hand in
+    `<package>/data/stics_params` still wins, because somebody put it
+    there on purpose -- but it is announced, so a `--daily-selection` that
+    is being ignored says so instead of being quietly overruled.
+    """
+    stics_params = os.path.join(package, "data", "stics_params")
+    var = daily_variables()
+    if not os.path.exists(stics_params):
+        return common_rap(), var, common_prof()
+    with open(os.path.join(stics_params, "rap.mod"), **text_files.READ) as stream:
+        rap = stream.read()
+    with open(os.path.join(stics_params, "prof.mod"), **text_files.READ) as stream:
+        prof = stream.read()
+    override = os.path.join(stics_params, "var.mod")
+    if os.path.exists(override):
+        with open(override, **text_files.READ) as stream:
+            var = stream.read()
+        print(
+            f"ℹ️  var.mod taken from {override}; --daily-selection is ignored",
+            flush=True,
+        )
+    return rap, var, prof
+
+
 def common_rap():
     fileContent = ""
     fileContent += "1\n"
@@ -179,6 +224,42 @@ def common_prof():
     fileContent += "10\n"
     fileContent += "01 01 2000\n"
     return fileContent
+
+def daily_variables():
+    """The active daily selection, as the text of `var.mod`.
+
+    `common_var` below is kept as the fallback for a run whose catalogue
+    cannot be read: a STICS run with no var.mod produces no daily file at
+    all, so failing to parse a catalogue must not cost the whole batch.
+    """
+    try:
+        configuration = DailyOutputConfiguration.from_file(
+            GlobalVariables.get("dailyVariablesConfig")
+        )
+        selection = GlobalVariables.get("dailySelection", "legacy")
+        unsupported = configuration.unsupported_names(selection, "sticsv11")
+        if unsupported:
+            print(
+                "⚠️  daily variables not available for STICS v11, skipped: "
+                + ", ".join(unsupported),
+                flush=True,
+            )
+        unverified = configuration.unverified_names(selection, "sticsv11")
+        if unverified:
+            print(
+                "⚠️  daily variables never observed here, STICS may refuse "
+                "them: " + ", ".join(unverified),
+                flush=True,
+            )
+        return configuration.var_mod(selection, "sticsv11")
+    except Exception as error:
+        print(
+            f"⚠️  daily variable catalogue unusable ({error}); "
+            "falling back on the built-in selection",
+            flush=True,
+        )
+        return common_var()
+
 
 def common_var():
     fileContent = ""
@@ -1322,21 +1403,7 @@ def _main_standard(simulations=None):
     os.makedirs(directoryPath, exist_ok=True)
     os.makedirs(tempDir, exist_ok=True)
     
-    stics_params = os.path.join(package, "data", "stics_params")
-    if not os.path.exists(stics_params):
-        rap = common_rap()
-        var = common_var()
-        prof = common_prof()
-    else:
-        rapfile = os.path.join(stics_params, "rap.mod")
-        with open(rapfile, "r", **text_files.READ) as f:
-            rap = f.read()
-        varfile = os.path.join(stics_params, "var.mod")
-        with open(varfile, "r", **text_files.READ) as f:
-            var = f.read()
-        proffile = os.path.join(stics_params, "prof.mod")
-        with open(proffile, "r", **text_files.READ) as f:
-            prof = f.read()
+    rap, var, prof = model_files(package)
     export(mi, md)
 
     tppar = common_tempopar(md)
@@ -1647,35 +1714,25 @@ def save_daily_output(dataframe, master_input):
         return
     connection = sqlite3.connect(master_input)
     try:
-        table_exists = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-            (DAILY_OUTPUT_TABLE,),
-        ).fetchone() is not None
-        if table_exists:
-            existing_columns = {
-                row[1] for row in connection.execute(
-                    f'PRAGMA table_info("{DAILY_OUTPUT_TABLE}")'
-                )
-            }
-            for column, column_type in (("SeasonOrder", "INTEGER"), ("Texte", "TEXT")):
-                if column not in existing_columns:
-                    connection.execute(
-                        f'ALTER TABLE "{DAILY_OUTPUT_TABLE}" '
-                        f'ADD COLUMN "{column}" {column_type}'
-                    )
-            connection.execute(
-                f'DELETE FROM "{DAILY_OUTPUT_TABLE}" WHERE Model = \'Stics\''
-            )
-            dataframe.to_sql(
-                DAILY_OUTPUT_TABLE, connection, if_exists="append", index=False
-            )
-        else:
-            dataframe.to_sql(
-                DAILY_OUTPUT_TABLE, connection, if_exists="replace", index=False
+        # The schema is reconciled against the frame rather than assumed.
+        # A selection that adds a variable used to kill the run here --
+        # `table SticsDailyOutput has no column named et` -- and one that
+        # removes a variable used to write NULLs without a word.
+        configuration = DailyOutputConfiguration.from_file(
+            GlobalVariables.get("dailyVariablesConfig")
+        )
+        table = configuration.table
+        added_columns = configuration.replace_model_daily_rows(
+            connection, dataframe, "Stics"
+        )
+        if added_columns:
+            print(
+                f"{table} columns added: " + ", ".join(added_columns),
+                flush=True,
             )
         connection.execute(
-            f'CREATE INDEX IF NOT EXISTS "idx_{DAILY_OUTPUT_TABLE}_idsim_season_jul" '
-            f'ON "{DAILY_OUTPUT_TABLE}" ("Idsim", "SeasonOrder", "jul")'
+            f'CREATE INDEX IF NOT EXISTS "idx_{table}_idsim_season_jul" '
+            f'ON "{table}" ("Idsim", "SeasonOrder", "jul")'
         )
         connection.commit()
     finally:
@@ -1772,16 +1829,7 @@ def main():
     os.makedirs(temp_dir, exist_ok=True)
     export(mi, md)
 
-    stics_params = os.path.join(package, "data", "stics_params")
-    if os.path.exists(stics_params):
-        with open(os.path.join(stics_params, "rap.mod"), **text_files.READ) as stream:
-            rap = stream.read()
-        with open(os.path.join(stics_params, "var.mod"), **text_files.READ) as stream:
-            var = stream.read()
-        with open(os.path.join(stics_params, "prof.mod"), **text_files.READ) as stream:
-            prof = stream.read()
-    else:
-        rap, var, prof = common_rap(), common_var(), common_prof()
+    rap, var, prof = model_files(package)
     tppar = common_tempopar(md)
     tpv6 = common_tempoparv6(md)
 

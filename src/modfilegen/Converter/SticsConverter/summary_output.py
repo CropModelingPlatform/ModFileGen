@@ -5,6 +5,7 @@ import pandas as pd
 from modfilegen.output_configuration import (
     OutputConfiguration,
     OutputConfigurationError,
+    is_overflow,
 )
 
 
@@ -68,6 +69,7 @@ def transform_summary_dataframe(
         "time": "time",
     }
     result = pd.DataFrame(index=source.index)
+    overflowed = {}
     for target, source_column in identity_sources.items():
         if source_column in source.columns:
             result[target] = source[source_column]
@@ -97,6 +99,13 @@ def transform_summary_dataframe(
                 )
             result[variable.column] = None
             continue
+        for field in fields:
+            marked = source[field].map(is_overflow)
+            if marked.any():
+                overflowed.setdefault(field, set()).update(
+                    str(value) for value in
+                    result.loc[marked, "IdSim"].unique().tolist()
+                )
         combined = source[list(fields)].apply(
             lambda row, key=variable.key: output_configuration.combine_values(
                 key, model, tuple(row[field] for field in fields)
@@ -109,7 +118,30 @@ def transform_summary_dataframe(
             )
         )
 
+    report_overflow(overflowed)
     return result[list(output_configuration.summary_columns(selection))]
+
+
+def report_overflow(overflowed):
+    """Say which fields a model could not fit in its own output format.
+
+    The value is stored as missing, because one diverging simulation must
+    not end a batch that has already run. But it is not a missing value:
+    STICS computed a number too large for the field it writes into, which
+    almost always means that simulation diverged. Saying nothing would
+    turn a modelling problem into a silent gap in the results.
+    """
+    for field in sorted(overflowed):
+        simulations = sorted(overflowed[field])
+        shown = ", ".join(simulations[:5])
+        if len(simulations) > 5:
+            shown += f", and {len(simulations) - 5} more"
+        print(
+            f"⚠️  {field} overflowed its output format (********) for "
+            f"{len(simulations)} simulation(s): {shown}. Stored as missing;"
+            " check whether those simulations diverged.",
+            flush=True,
+        )
 
 
 def write_canonical_summary_csv(

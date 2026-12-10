@@ -214,6 +214,13 @@ files that define them. See :doc:`output_configuration`. A catalogue the
 option names and the disk does not hold stops the run before anything is
 generated.
 
+``--daily-selection`` chooses which variables STICS writes every day, and
+``--daily-variables`` names the catalogue that defines them. This is a
+separate axis from ``--output-selection``: a campaign may want every
+end-of-cycle variable and three daily ones, or the opposite. The default,
+``legacy``, is the list the converters used to hold in hard-coded form, so
+a run that asks for nothing behaves as before.
+
 .. note::
 
    These were reachable only from Python until they were options, by

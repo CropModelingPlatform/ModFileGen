@@ -77,6 +77,13 @@ output-selections: null
 # the profile variable catalogue, as a file
 profile-variables: null
 
+# which STICS daily variables are written to var.mod and reach
+# SticsDailyOutput (default: legacy, the historical 53)
+daily-selection: legacy
+
+# the daily variable catalogue, as a file
+daily-variables: null
+
 # scratch directory (default: <out>/temp)
 temp: null
 
