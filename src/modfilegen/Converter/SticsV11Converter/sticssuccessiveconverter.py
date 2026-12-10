@@ -45,6 +45,7 @@ from .sticsconverter import (
     common_tempopar,
     common_tempoparv6,
     common_var,
+    daily_variables,
     collect_daily_outputs,
     collect_profile_outputs,
     create_df_summary,
@@ -362,10 +363,30 @@ def copy_successive_state(previous_usmdir, current_usmdir):
 
 
 def load_static_stics_files(package):
+    """`rap.mod`, `var.mod` and `prof.mod` for one successive run.
+
+    Same rule as the standard converter: `var.mod` comes from the daily
+    catalogue, and a `var.mod` placed by hand in `<package>/data/stics_params`
+    still wins because somebody put it there on purpose -- but it says so,
+    rather than overruling `--daily-selection` in silence. Before this,
+    successive runs called `common_var()` directly and ignored the selection
+    without a word.
+    """
     parameters = Path(package) / "data" / "stics_params"
+    var = daily_variables()
     if not parameters.exists():
-        return common_rap(), common_var(), common_prof()
-    return tuple((parameters / name).read_text() for name in ("rap.mod", "var.mod", "prof.mod"))
+        return common_rap(), var, common_prof()
+    rap = (parameters / "rap.mod").read_text()
+    prof = (parameters / "prof.mod").read_text()
+    override = parameters / "var.mod"
+    if override.exists():
+        var = override.read_text()
+        print(
+            f"\u2139\ufe0f  var.mod taken from {override}; "
+            "--daily-selection is ignored",
+            flush=True,
+        )
+    return rap, var, prof
 
 
 def create_context(

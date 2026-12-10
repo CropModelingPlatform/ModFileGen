@@ -171,6 +171,10 @@ def settings(arguments):
         "outputVariablesConfig": _catalogue(arguments.output_variables),
         "outputSelectionsConfig": _catalogue(arguments.output_selections),
         "profileVariablesConfig": _catalogue(arguments.profile_variables),
+        # Axe propre: une campagne peut vouloir toutes les variables de fin
+        # de cycle et trois variables journalieres, ou l'inverse.
+        "dailySelection": arguments.daily_selection,
+        "dailyVariablesConfig": _catalogue(arguments.daily_variables),
     }
 
     if model.version_key:
@@ -513,6 +517,13 @@ def add_arguments(parser):
         "--output-selections", help="the output selection catalogue, as a file")
     parser.add_argument(
         "--profile-variables", help="the profile variable catalogue, as a file")
+    parser.add_argument(
+        "--daily-selection", default="legacy",
+        help="which STICS daily variables are written to var.mod and reach"
+             " SticsDailyOutput (default: legacy, the historical 53)",
+    )
+    parser.add_argument(
+        "--daily-variables", help="the daily variable catalogue, as a file")
     parser.add_argument("--temp", help="scratch directory (default: <out>/temp)")
     parser.add_argument(
         "--daily-output", action="store_true", help="also produce daily output"

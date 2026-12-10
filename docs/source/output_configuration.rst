@@ -155,14 +155,81 @@ The selection refers to the variable key, not the output column:
           - yield
           - harvest_index
 
+Daily variables
+---------------
+
+End-of-cycle results and daily results are chosen **separately**. A campaign
+may want every summary variable and three daily ones, or the opposite, so
+they have different options and different selection names:
+
+================================  ==========================================
+``--output-selection``            which variables reach ``SummaryOutput``
+``--daily-selection``             which variables STICS writes every day
+================================  ==========================================
+
+The daily catalogue is a fourth packaged YAML file,
+``daily_variables.yml``. It lists the variables under the names STICS knows
+them by, and those are also the column names in ``SticsDailyOutput``: the
+reader takes the header of the ``mod_s`` file as it stands, so no canonical
+renaming is introduced and queries written against existing databases keep
+working.
+
+The packaged selections are:
+
+``legacy``
+    The 53 variables the converters used to write in hard-coded form, in
+    their original order. This is the default, so a run that asks for
+    nothing behaves exactly as before.
+
+``minimal``
+    Growth, water and nitrogen in nine variables, for campaigns where the
+    daily table dominates the size of the database.
+
+``water`` and ``nitrogen``
+    One balance at a time.
+
+.. code-block:: console
+
+    agriscale run --config modelconfig.yml --daily-selection water
+
+or, with a catalogue of your own:
+
+.. code-block:: console
+
+    agriscale run --config modelconfig.yml \
+        --daily-variables my_config/daily_variables.yml \
+        --daily-selection my_selection
+
+Both STICS v9 and STICS v11 read this catalogue. A variable whose ``models``
+list does not name the running version is dropped from ``var.mod``, and the
+run says which ones and why rather than letting the engine refuse the file.
+
+Changing the selection against an existing database
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``SticsDailyOutput`` is reconciled with the results before they are
+inserted: a new variable becomes a new column, and the rows of other models
+are left alone. Without that reconciliation a widened selection failed at
+the insertion, *after* the engine had already run, with
+``table SticsDailyOutput has no column named et``; a narrowed one silently
+wrote ``NULL``.
+
+The schema follows what STICS actually produced, not what was asked for. A
+variable that was requested but not written does not create an empty column.
+
+A ``var.mod`` placed by hand in ``<package>/data/stics_params`` still takes
+precedence, because somebody put it there deliberately. The run announces
+it, so a ``--daily-selection`` that is being ignored says so instead of
+being overruled in silence.
+
 Model availability
 ------------------
 
 Selecting a variable does not guarantee that every crop model produces it.
 The result depends on the model mapping and source file:
 
-* STICS v9 uses the selection to build ``rap.mod`` and request the configured
-  report variables.
+* STICS v9 and v11 use the summary selection to build ``rap.mod``, and the
+  daily selection to build ``var.mod``.
 * DSSAT transforms fields from the configured DSSAT output modules. A module
   must be enabled and parsed before its fields can be populated.
 * CELSIUS selects and transforms fields already produced in ``OutputSynt``.

@@ -3,7 +3,8 @@ from modfilegen.weather_coverage import keep_simulations_with_weather
 from modfilegen.coordinate_resolver import CoordinateResolver
 from modfilegen import text_files
 from modfilegen.converter import Converter
-from modfilegen.output_configuration import OutputConfiguration
+from modfilegen.output_configuration import (
+    DailyOutputConfiguration, OutputConfiguration, coerce_overflow)
 from .summary_output import (
     build_rap_mod,
     transform_summary_dataframe,
@@ -68,6 +69,22 @@ def create_df_daily(mod_s_file, idsim):
     daily = pd.read_csv(mod_s_file, sep=";", skipinitialspace=True)
     daily.columns = [column.strip() for column in daily.columns]
     daily = daily.dropna(axis=1, how="all")
+    overflowed = coerce_overflow(daily)
+    if overflowed:
+        # STICS fills a field with asterisks when the value does not fit
+        # its format. Left as text the column arrives as `object` and
+        # `to_sql` makes it TEXT -- or, if an earlier simulation already
+        # created it as REAL, SQLite's type affinity stores the asterisks
+        # there without a word.
+        print(
+            "⚠️  daily output overflowed its format (********) in "
+            + ", ".join(
+                f"{column} ({count} day(s))"
+                for column, count in sorted(overflowed.items())
+            )
+            + f" for {idsim}; stored as missing, check for divergence",
+            flush=True,
+        )
     daily["jul"] = pd.to_numeric(daily["jul"], errors="raise").astype(int)
     daily.insert(0, "Idsim", str(idsim))
     daily.insert(0, "Model", "Stics")
@@ -115,6 +132,42 @@ def common_prof():
     fileContent += "10\n"
     fileContent += "01 01 2000\n"
     return fileContent
+
+def daily_variables():
+    """The active daily selection as var.mod text, for STICS v9.
+
+    `common_var` is kept as the fallback for a run whose catalogue cannot
+    be read: a STICS run with no var.mod produces no daily file at all, so
+    failing to parse a catalogue must not cost the whole batch.
+    """
+    try:
+        configuration = DailyOutputConfiguration.from_file(
+            GlobalVariables.get("dailyVariablesConfig")
+        )
+        selection = GlobalVariables.get("dailySelection", "legacy")
+        unsupported = configuration.unsupported_names(selection, "stics")
+        if unsupported:
+            print(
+                "⚠️  daily variables not available for STICS v9, skipped: "
+                + ", ".join(unsupported),
+                flush=True,
+            )
+        unverified = configuration.unverified_names(selection, "stics")
+        if unverified:
+            print(
+                "⚠️  daily variables never observed here, STICS may refuse "
+                "them: " + ", ".join(unverified),
+                flush=True,
+            )
+        return configuration.var_mod(selection, "stics")
+    except Exception as error:
+        print(
+            f"⚠️  daily variable catalogue unusable ({error}); "
+            "falling back on the built-in selection",
+            flush=True,
+        )
+        return common_var()
+
 
 def common_var():
     fileContent = ""
@@ -1311,16 +1364,28 @@ def main():
     stics_params = os.path.join(package, "data", "stics_params")
     if not os.path.exists(stics_params):
         rap = common_rap(output_configuration, output_selection)
-        var = common_var()
+        var = daily_variables()
         prof = common_prof()
     else:
         rapfile = os.path.join(stics_params, "rap.mod")
         with open(rapfile, "r", **text_files.READ) as f:
             rap_template = f.read()
         rap = common_rap(output_configuration, output_selection, rap_template)
+        # A var.mod placed by hand still wins, because somebody put it
+        # there on purpose -- but it is announced, so a --daily-selection
+        # that is being ignored says so instead of being overruled in
+        # silence.
         varfile = os.path.join(stics_params, "var.mod")
-        with open(varfile, "r", **text_files.READ) as f:
-            var = f.read()
+        if os.path.exists(varfile):
+            with open(varfile, "r", **text_files.READ) as f:
+                var = f.read()
+            print(
+                f"ℹ️  var.mod taken from {varfile}; --daily-selection is"
+                " ignored",
+                flush=True,
+            )
+        else:
+            var = daily_variables()
         proffile = os.path.join(stics_params, "prof.mod")
         with open(proffile, "r", **text_files.READ) as f:
             prof = f.read()
@@ -1400,6 +1465,9 @@ def main():
         
         write_header = True
         total_chunks_written = 0
+        daily_configuration = DailyOutputConfiguration.from_file(
+            GlobalVariables.get("dailyVariablesConfig")
+        )
         daily_table_initialized = False
         profile_table_initialized = False
         if dailyoutput == 1 and resume_stics == 1:
@@ -1459,6 +1527,21 @@ def main():
             if dailyoutput == 1 and tmp_daily_path and os.path.exists(tmp_daily_path):
                 with sqlite3.connect(mi) as daily_conn:
                     for daily_chunk in pd.read_csv(tmp_daily_path, chunksize=50000):
+                        if daily_table_initialized:
+                            # Resuming into a table written by an earlier
+                            # run: its columns are that run's selection,
+                            # not this one's. Appending a frame with a
+                            # column the table lacks fails outright, so
+                            # the schema is widened first.
+                            added = daily_configuration.ensure_daily_columns(
+                                daily_conn, daily_chunk
+                            )
+                            if added:
+                                print(
+                                    f"{DAILY_OUTPUT_TABLE} columns added: "
+                                    + ", ".join(added),
+                                    flush=True,
+                                )
                         daily_chunk.to_sql(
                             DAILY_OUTPUT_TABLE,
                             daily_conn,

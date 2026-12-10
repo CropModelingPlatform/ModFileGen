@@ -1,0 +1,406 @@
+# Catalogue des variables journalieres de STICS (fichier var.mod).
+#
+# Les noms sont ceux que STICS connait, et ce sont aussi les noms des
+# colonnes de SticsDailyOutput: le lecteur reprend l'en-tete du fichier
+# mod_s tel quel. Aucun renommage canonique n'est introduit ici, afin que
+# les requetes ecrites sur les bases existantes continuent de fonctionner.
+#
+# description, unit et models sont derives de config/outputs.csv des
+# distributions JavaSTICS 1.41-stics-9.0 et v11.0.0, qui font autorite.
+# Ils ne sont pas saisis a la main: une variable presente dans une seule
+# des deux listes ne porte qu'un seul modele, et la selection la retire du
+# var.mod de l'autre version en le disant.
+#
+# status: unverified existe pour une variable dont la sortie n'a jamais
+# ete observee ici. Aucune n'est dans ce cas aujourd'hui.
+#
+# soilN a ete retire du catalogue: il figurait, commente, dans
+# common_var(), et il n'apparait dans la liste officielle d'aucune des
+# deux versions. Ce n'est pas une variable STICS.
+
+version: 1
+daily_output:
+  table: SticsDailyOutput
+  schema_mode: extend
+  # Colonnes posees par le convertisseur, pas par STICS. Le v9 n'ecrit ni
+  # SeasonOrder ni Texte; le schema est reconcilie sur les colonnes
+  # reellement presentes, donc les declarer ici reste sans effet pour lui.
+  identity_columns:
+    Model: TEXT
+    Idsim: TEXT
+    SeasonOrder: INTEGER
+    Texte: TEXT
+    jul: INTEGER
+
+variables:
+  "lai(n)":
+    description: "leaf area index (table)"
+    unit: "m2.m-2"
+    models: [stics, sticsv11]
+  "masec(n)":
+    description: "plant biomass (aerial + perennial organs), without roots"
+    unit: "t.ha-1"
+    models: [stics, sticsv11]
+  mafruit:
+    description: "biomass of harvested organs"
+    unit: "t.ha-1"
+    models: [stics, sticsv11]
+  "HR(1)":
+    description: "water content of the soil layer 1"
+    unit: "% dry weight"
+    models: [stics, sticsv11]
+  "HR(2)":
+    description: "water content of the soil layer 2"
+    unit: "% dry weight"
+    models: [stics, sticsv11]
+  "HR(3)":
+    description: "water content of the soil layer 3"
+    unit: "% dry weight"
+    models: [stics, sticsv11]
+  "HR(4)":
+    description: "water content of the soil layer 4"
+    unit: "% dry weight"
+    models: [stics, sticsv11]
+  "HR(5)":
+    description: "water content of the soil layer 5"
+    unit: "% dry weight"
+    models: [stics, sticsv11]
+  resmes:
+    description: "amount of soil water integrated on the measurement depth"
+    unit: "mm"
+    models: [stics, sticsv11]
+  drain:
+    description: "daily amount of water drained at the base of the soil profile"
+    unit: "mm.d-1"
+    models: [stics, sticsv11]
+  esol:
+    description: "daily actual soil evaporation flux"
+    unit: "mm.d-1"
+    models: [stics, sticsv11]
+  et:
+    description: "daily evapotranspiration (esol + ep)"
+    unit: "mm.d-1"
+    models: [stics, sticsv11]
+  zrac:
+    description: "maximum depth reached by root system"
+    unit: "cm"
+    models: [stics, sticsv11]
+  tcult:
+    description: "crop surface temperature (daily average)"
+    unit: "degreeC"
+    models: [stics, sticsv11]
+  "AZnit(1)":
+    description: "amount of NO3-N in soil layer 1"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  "AZnit(2)":
+    description: "amount of NO3-N in soil layer 2"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  "AZnit(3)":
+    description: "amount of NO3-N in soil layer 3"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  "AZnit(4)":
+    description: "amount of NO3-N in soil layer 4"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  "AZnit(5)":
+    description: "amount of NO3-N in soil layer 5"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  Qles:
+    description: "cumulative amount of NO3-N leached at the base of the soil profile"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  QNplante:
+    description: "amount of N in plants (aerial + perennial organs), without roots"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  azomes:
+    description: "amount of NO3-N in soil over the depth profmes"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  inn:
+    description: "nitrogen nutrition index (NNI)"
+    unit: "0-2"
+    models: [stics, sticsv11]
+  chargefruit:
+    description: "number of filling grains or ripe fruits"
+    unit: "m-2"
+    models: [stics, sticsv11]
+  "AZamm(1)":
+    description: "amount of NH4-N in soil layer 1"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  "AZamm(2)":
+    description: "amount of NH4-N in soil layer 2"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  "AZamm(3)":
+    description: "amount of NH4-N in soil layer 3"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  "AZamm(4)":
+    description: "amount of NH4-N in soil layer 4"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  "AZamm(5)":
+    description: "amount of NH4-N in soil layer 5"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  CNgrain:
+    description: "N concentration in fruits"
+    unit: "% dry weight"
+    models: [stics, sticsv11]
+  concNO3les:
+    description: "nitrate concentration in drained water"
+    unit: "mg NO3.l-1"
+    models: [stics, sticsv11]
+  drat:
+    description: "cumulative amount of water drained at the base of the soil profile during the simulation period"
+    unit: "mm"
+    models: [stics, sticsv11]
+  fapar:
+    description: "proportion of the radiation intercepted"
+    unit: "0-1"
+    models: [stics, sticsv11]
+  hauteur:
+    description: "height of canopy"
+    unit: "m"
+    models: [stics, sticsv11]
+  Hmax:
+    description: "maximum height of water table between drains"
+    unit: "cm"
+    models: [stics, sticsv11]
+  humidite:
+    description: "air moisture content in the canopy"
+    unit: "0-1"
+    models: [stics, sticsv11]
+  "LRACH(1)":
+    description: "root length density in soil layer 1"
+    unit: "cm.cm-3"
+    models: [stics, sticsv11]
+  "LRACH(2)":
+    description: "root length density in soil layer 2"
+    unit: "cm.cm-3"
+    models: [stics, sticsv11]
+  "LRACH(3)":
+    description: "root length density in soil layer 3"
+    unit: "cm.cm-3"
+    models: [stics, sticsv11]
+  "LRACH(4)":
+    description: "root length density in soil layer 4"
+    unit: "cm.cm-3"
+    models: [stics, sticsv11]
+  "LRACH(5)":
+    description: "root length density in soil layer 5"
+    unit: "cm.cm-3"
+    models: [stics, sticsv11]
+  mafrais:
+    description: "aboveground fresh matter"
+    unit: "t.ha-1"
+    models: [stics, sticsv11]
+  pdsfruitfrais:
+    description: "weight of fresh fruits"
+    unit: "g.m-2"
+    models: [stics, sticsv11]
+  Qdrain:
+    description: "water flow rate in mole drains"
+    unit: "mm.d-1"
+    models: [stics, sticsv11]
+  rnet:
+    description: "net radiation"
+    unit: "MJ.m-2"
+    models: [stics, sticsv11]
+  QNapp:
+    description: "cumulative amount of organic N added to soil (straw + roots + fallen leaves + organic fertilisers )"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  ces:
+    description: "cumulative evaporation over the cropping season"
+    unit: "mm"
+    models: [stics, sticsv11]
+  cep:
+    description: "cumulative transpiration over the cropping season of plant 1"
+    unit: "mm"
+    models: [stics, sticsv11]
+  Chumt:
+    description: "amount of C in humified organic matter (active + inert fractions)"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  Cb:
+    description: "amount of C in the microbial biomass decomposing organic residues mixed with soil"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  Cr:
+    description: "amount of C in organic residues mixed with soil in the profhum layer"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  Cmulch:
+    description: "amount of C in the whole plant mulch"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  Cbmulch:
+    description: "amount of C in the microbial biomass decomposing organic residues at soil surface (mulch)"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  leaching_from_plt:
+    description: "cumulative amount of NO3-N leached at the base of the soil profile during the crop cycle (planting to harvest)"
+    unit: "kg.ha-1"
+    models: [stics, sticsv11]
+  mafeuil:
+    description: "biomass of leaves"
+    unit: "t.ha-1"
+    models: [stics, sticsv11]
+  masecveg:
+    description: "biomass of vegetative organs"
+    unit: "t.ha-1"
+    models: [stics, sticsv11]
+  matigestruc:
+    description: "biomass of stems (only structural parts)"
+    unit: "t.ha-1"
+    models: [stics, sticsv11]
+  maperenne:
+    description: "biomass of perennial organs"
+    unit: "t.ha-1"
+    models: [sticsv11]
+  resperenne:
+    description: "biomass of metabolic reserves in the perennial organs"
+    unit: "t.ha-1"
+    models: [stics, sticsv11]
+  restemp:
+    description: "biomass reserves (carbohydrates) in shoots that can be accumulated or mobilized for crop growth"
+    unit: "t.ha-1"
+    models: [sticsv11]
+
+selections:
+  legacy:
+    description: >-
+      Les 53 variables que common_var() ecrivait en dur, dans leur ordre
+      d'origine. Defaut, pour que les bases existantes restent lisibles.
+    variables:
+      - "lai(n)"
+      - "masec(n)"
+      - mafruit
+      - "HR(1)"
+      - "HR(2)"
+      - "HR(3)"
+      - "HR(4)"
+      - "HR(5)"
+      - resmes
+      - drain
+      - esol
+      - et
+      - zrac
+      - tcult
+      - "AZnit(1)"
+      - "AZnit(2)"
+      - "AZnit(3)"
+      - "AZnit(4)"
+      - "AZnit(5)"
+      - Qles
+      - QNplante
+      - azomes
+      - inn
+      - chargefruit
+      - "AZamm(1)"
+      - "AZamm(2)"
+      - "AZamm(3)"
+      - "AZamm(4)"
+      - "AZamm(5)"
+      - CNgrain
+      - concNO3les
+      - drat
+      - fapar
+      - hauteur
+      - Hmax
+      - humidite
+      - "LRACH(1)"
+      - "LRACH(2)"
+      - "LRACH(3)"
+      - "LRACH(4)"
+      - "LRACH(5)"
+      - mafrais
+      - pdsfruitfrais
+      - Qdrain
+      - rnet
+      - QNapp
+      - ces
+      - cep
+      - Chumt
+      - Cb
+      - Cr
+      - Cmulch
+      - Cbmulch
+  minimal:
+    description: >-
+      Croissance, eau et azote. Pour les campagnes ou la table journaliere
+      domine la taille de la base.
+    variables:
+      - "lai(n)"
+      - "masec(n)"
+      - mafruit
+      - et
+      - drain
+      - resmes
+      - zrac
+      - QNplante
+      - inn
+  water:
+    description: >-
+      Bilan hydrique seul.
+    variables:
+      - et
+      - esol
+      - cep
+      - ces
+      - drain
+      - drat
+      - resmes
+      - "HR(1)"
+      - "HR(2)"
+      - "HR(3)"
+      - "HR(4)"
+      - "HR(5)"
+  nitrogen:
+    description: >-
+      Bilan azote seul.
+    variables:
+      - QNplante
+      - QNapp
+      - Qles
+      - azomes
+      - inn
+      - CNgrain
+      - concNO3les
+      - "AZnit(1)"
+      - "AZnit(2)"
+      - "AZnit(3)"
+      - "AZnit(4)"
+      - "AZnit(5)"
+      - "AZamm(1)"
+      - "AZamm(2)"
+      - "AZamm(3)"
+      - "AZamm(4)"
+      - "AZamm(5)"
+  sugarcane:
+    description: >-
+      Canne a sucre. La canne ne fleurit pas: mafruit, chargefruit et
+      mafrais restent nuls, donc Yield est structurellement vide. Avec
+      codeperenne = 2 la tige usinable est portee par maperenne et les
+      sucres stockes par resperenne. maperenne et restemp n'existent pas
+      dans la liste officielle de la 9.0: la selection les retire du
+      var.mod du v9, ou masec(n) et resperenne restent le meilleur
+      substitut.
+    variables:
+      - "masec(n)"
+      - maperenne
+      - resperenne
+      - matigestruc
+      - restemp
+      - masecveg
+      - mafeuil
+      - "lai(n)"
+      - inn
+      - zrac

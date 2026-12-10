@@ -43,5 +43,7 @@ GlobalVariables = {"storeNumMinSimu" : 0,
                     "outputVariablesConfig": None,
                     "outputSelectionsConfig": None,
                     "profileVariablesConfig": None,
-                    "outputSelection": "legacy"
+                    "outputSelection": "legacy",
+                    "dailyVariablesConfig": None,
+                    "dailySelection": "legacy"
                      }
