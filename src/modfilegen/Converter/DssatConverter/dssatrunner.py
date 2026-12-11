@@ -30,6 +30,7 @@ DAILY_OUTPUTS = (
     "PlantGro.OUT",
     "PlantN.OUT",
     "SoilOrg.OUT",
+    "SoilNi.OUT",
     "SoilWat.OUT",
     "Weather.OUT",
 )

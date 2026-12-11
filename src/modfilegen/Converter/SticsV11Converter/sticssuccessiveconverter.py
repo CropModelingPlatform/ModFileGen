@@ -18,6 +18,7 @@ import uuid
 
 import pandas as pd
 
+from modfilegen.selected_time_outputs import stics_inputs, enrich_summary
 from modfilegen import GlobalVariables
 from modfilegen.weather_coverage import keep_simulations_with_weather
 from modfilegen.parameter_resolver import ParameterResolver
@@ -412,9 +413,8 @@ def create_context(
     rap = build_rap_mod(
         output_configuration, output_selection, template_rap, model="sticsv11"
     )
-    report_fields = stics_report_fields(
-        output_configuration, output_selection, model="sticsv11"
-    )
+    rap, var = stics_inputs(rap, var, output_configuration, options.get('selectedTimeOutputs'))
+    report_fields = tuple(line.strip() for line in rap.splitlines()[5:] if line.strip())
     context = {
         "directory_path": directory_path,
         "temp_dir": temp_dir,
@@ -441,6 +441,9 @@ def create_context(
         ]),
         "paramsol_cache": {},
     }
+    context['rap'], context['var'] = stics_inputs(
+        context['rap'], context['var'], output_configuration,
+        options.get('selectedTimeOutputs'))
     soil_ids = set(soil_ids or ())
     context["parameter_resolver"] = ParameterResolver(
         context["dictionary"], context["master"]
@@ -740,7 +743,7 @@ def main(simulations=None):
     output_options = {
         name: GlobalVariables.get(name)
         for name in ("outputVariablesConfig", "outputSelectionsConfig",
-                     "profileVariablesConfig")
+                     "profileVariablesConfig", "selectedTimeOutputs")
     }
     output_options["outputSelection"] = GlobalVariables.get(
         "outputSelection", "legacy")
@@ -798,13 +801,17 @@ def main(simulations=None):
     output_configuration = OutputConfiguration.from_files(
         GlobalVariables.get("outputVariablesConfig"),
         GlobalVariables.get("outputSelectionsConfig"),
-        GlobalVariables.get("profileVariablesConfig"),
+        GlobalVariables.get("profileVariablesConfig", "selectedTimeOutputs"),
     )
     output_selection = GlobalVariables.get("outputSelection", "legacy")
     raw_summary = pd.concat(frames, ignore_index=True, sort=False)
     canonical_summary = transform_summary_dataframe(
         raw_summary, output_configuration, output_selection, model="sticsv11"
     )
+    canonical_summary = enrich_summary(
+        raw_summary, canonical_summary,
+        pd.concat(daily_frames, ignore_index=True, sort=False) if daily_frames else pd.DataFrame(),
+        output_configuration, GlobalVariables.get('selectedTimeOutputs'), 'sticsv11')
     result_path = Path(directory_path) / f"{uuid.uuid4()}_stics_successive.csv"
     canonical_summary.to_csv(result_path, index=False)
     print(f"Results saved to {result_path}", flush=True)

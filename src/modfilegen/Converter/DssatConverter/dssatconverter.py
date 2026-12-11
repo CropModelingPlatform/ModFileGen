@@ -24,6 +24,7 @@ from modfilegen import text_files
 from modfilegen.converter import Converter
 from modfilegen.output_configuration import OutputConfiguration
 from .summary_output import transform_summary_dataframe
+from modfilegen.selected_time_outputs import enrich_summary
 from . import dssatcultivarconverter, dssatsoilconverter, dssatxconverter
 # The same weather converter as the successive path, which has used v2
 # since the beginning. Standard mode was still on v1, so the two paths
@@ -58,6 +59,7 @@ DSSAT_DAILY_FILES = {
     "PlantGro": "PlantGro.OUT",
     "PlantN": "PlantN.OUT",
     "SoilOrg": "SoilOrg.OUT",
+    "SoilNi": "SoilNi.OUT",
     "SoilWat": "SoilWat.OUT",
     "Weather": "Weather.OUT",
 }
@@ -692,22 +694,20 @@ def main():
         df_result = transform_summary_dataframe(
             raw_summary, output_configuration, output_selection
         )
+        selected_request = GlobalVariables.get('selectedTimeOutputs')
+        if selected_request:
+            with sqlite3.connect(mi) as daily_connection:
+                exists = daily_connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name=?", (DSSAT_DAILY_OUTPUT_TABLE,)).fetchone()
+                daily = pd.read_sql_query(f'SELECT * FROM {DSSAT_DAILY_OUTPUT_TABLE}', daily_connection) if exists else pd.DataFrame()
+            df_result = enrich_summary(raw_summary, df_result, daily, output_configuration,
+                                       selected_request, 'dssat')
         df_result.to_csv(result_path, index=False)
 
         if dt == 0:
             with sqlite3.connect(mi) as connection:
-                added_columns = output_configuration.ensure_summary_output_schema(
-                    connection, output_selection
-                )
-                connection.execute(
-                    "DELETE FROM SummaryOutput WHERE lower(Model) = 'dssat'"
-                )
-                df_result.to_sql(
-                    output_configuration.summary_table,
-                    connection,
-                    if_exists="append",
-                    index=False,
-                )
+                added_columns = output_configuration.replace_model_summary_rows(
+                    connection, df_result, 'Dssat', output_selection)
             if added_columns:
                 print(
                     "SummaryOutput columns added: " + ", ".join(added_columns),

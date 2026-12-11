@@ -2048,7 +2048,9 @@ def writeBlockoutputs(
     fileContent += v_fmt_simulation["OVVEW"].format(Dv.strip())
     Dv = dictionary_or_override(DT, overrides, "IDETS")
     fileContent += v_fmt_simulation["SUMRY"].format(Dv.strip())
-    Dv = dictionary_or_override(DT, overrides, "FROP")
+    # A daily-output request must really emit every day; stage/DAP extraction
+    # cannot silently sample a weekly file at the nearest available date.
+    Dv = 1 if dailyoutput == 1 else dictionary_or_override(DT, overrides, "FROP")
     fileContent += v_fmt_simulation["FROPT"].format(int(Dv))
     # Each switch reads **its own** Champ. Four read another's -- WAOUT
     # read IDETG, and VBOSE, CHOUT and OPOUT read IDETG or IDETC -- which

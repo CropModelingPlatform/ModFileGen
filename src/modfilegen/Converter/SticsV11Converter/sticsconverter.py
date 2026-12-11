@@ -11,6 +11,7 @@ from modfilegen.output_configuration import (
 from . import sticstempoparv6converter, sticsficiniconverter, sticsnewtravailconverter, sticsparamsolconverter
 from . import sticstempoparconverter, sticsclimatconverter, sticsfictec1converter
 from . import sticsstationconverter, sticsficplt1converter
+from modfilegen.selected_time_outputs import stics_inputs, enrich_summary
 from . import sticsrunner
 import subprocess
 import os
@@ -1404,6 +1405,12 @@ def _main_standard(simulations=None):
     os.makedirs(tempDir, exist_ok=True)
     
     rap, var, prof = model_files(package)
+    selected_request = GlobalVariables.get('selectedTimeOutputs')
+    if selected_request:
+        catalogue = OutputConfiguration.from_files(
+            GlobalVariables.get('outputVariablesConfig'), GlobalVariables.get('outputSelectionsConfig'),
+            GlobalVariables.get('profileVariablesConfig'))
+        rap, var = stics_inputs(rap, var, catalogue, selected_request)
     export(mi, md)
 
     tppar = common_tempopar(md)
@@ -1670,7 +1677,7 @@ def process_routed_chunk(
     return summary, daily, profile
 
 
-def save_summary_output(result_path, master_input):
+def save_summary_output(result_path, master_input, daily=None):
     """Replace all STICS rows in SummaryOutput with the current result batch."""
     summary_cols = [
         "Model", "Idsim", "Texte", "SeasonOrder", "Planting", "Emergence", "Ant", "Mat",
@@ -1694,6 +1701,24 @@ def save_summary_output(result_path, master_input):
         GlobalVariables.get("profileVariablesConfig"),
     )
     output_selection = GlobalVariables.get("outputSelection", "legacy")
+    selected_request = GlobalVariables.get('selectedTimeOutputs')
+    if selected_request:
+        from modfilegen.Converter.SticsConverter.summary_output import transform_summary_dataframe
+        raw = pd.read_csv(result_path)
+        # The historical standard reader renames some raw fields. Restore
+        # those aliases using the catalogue before the common transformation.
+        for definition in output_configuration.variables.values():
+            mapping = definition.get('models', {}).get('sticsv11', {})
+            field = mapping.get('field')
+            if field and field not in raw and definition['column'] in raw:
+                raw[field] = raw[definition['column']]
+        if 'PlantOrder' not in raw:
+            raw['PlantOrder'] = raw.get('Texte', pd.Series('', index=raw.index)).map(
+                lambda role: 2 if role == 'A' else 1)
+        canonical = transform_summary_dataframe(raw, output_configuration, output_selection, model='sticsv11')
+        dataframe = enrich_summary(raw, canonical, daily, output_configuration,
+                                  selected_request, 'sticsv11')
+        dataframe.to_csv(result_path, index=False)
     connection = sqlite3.connect(master_input)
     try:
         added_columns = output_configuration.replace_model_summary_rows(
@@ -1830,6 +1855,12 @@ def main():
     export(mi, md)
 
     rap, var, prof = model_files(package)
+    selected_request = GlobalVariables.get('selectedTimeOutputs')
+    if selected_request:
+        catalogue = OutputConfiguration.from_files(
+            GlobalVariables.get('outputVariablesConfig'), GlobalVariables.get('outputSelectionsConfig'),
+            GlobalVariables.get('profileVariablesConfig'))
+        rap, var = stics_inputs(rap, var, catalogue, selected_request)
     tppar = common_tempopar(md)
     tpv6 = common_tempoparv6(md)
 
@@ -1891,13 +1922,26 @@ def main():
     pd.concat(frames, ignore_index=True, sort=False).to_csv(result_path, index=False)
     print(f"✅ Results saved to {result_path}", flush=True)
 
+    daily_result = (
+        pd.concat(daily_frames, ignore_index=True, sort=False)
+        if daily_frames else pd.DataFrame()
+    )
     if int(GlobalVariables.get("dt", 1)) == 0:
-        save_summary_output(result_path, mi)
+        if GlobalVariables.get('selectedTimeOutputs'):
+            save_summary_output(result_path, mi, daily=daily_result)
+        else:
+            save_summary_output(result_path, mi)
+    elif GlobalVariables.get('selectedTimeOutputs'):
+        # Selected-time CSVs are useful even when database writing is disabled.
+        raw = pd.read_csv(result_path)
+        from modfilegen.Converter.SticsConverter.summary_output import transform_summary_dataframe
+        for definition in catalogue.variables.values():
+            field = definition.get('models', {}).get('sticsv11', {}).get('field')
+            if field and field not in raw and definition['column'] in raw:
+                raw[field] = raw[definition['column']]
+        canonical = transform_summary_dataframe(raw, catalogue, GlobalVariables.get('outputSelection', 'legacy'), model='sticsv11')
+        enrich_summary(raw, canonical, daily_result, catalogue, selected_request, 'sticsv11').to_csv(result_path, index=False)
     if dailyoutput == 1:
-        daily_result = (
-            pd.concat(daily_frames, ignore_index=True, sort=False)
-            if daily_frames else pd.DataFrame()
-        )
         save_daily_output(daily_result, mi)
         profile_result = (
             pd.concat(profile_frames, ignore_index=True, sort=False)

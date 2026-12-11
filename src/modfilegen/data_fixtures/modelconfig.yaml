@@ -87,6 +87,11 @@ daily-variables: null
 # scratch directory (default: <out>/temp)
 temp: null
 
+# additional SummaryOutput simulations at catalogue stages and days after
+# sowing: YAML file, or selected_time_outputs mapping in --config;
+# automatically enables daily output
+selected_time_outputs: null
+
 # also produce daily output
 daily-output: false
 
