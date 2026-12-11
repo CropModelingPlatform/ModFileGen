@@ -17,6 +17,7 @@ summary_output:
     time: INTEGER
 variables:
   planting:
+    stage_date: true
     column: Planting
     description: Date de semis
     type: INTEGER
@@ -58,6 +59,7 @@ variables:
         transform: identity
         status: verified
   emergence:
+    stage_date: true
     column: Emergence
     description: Date de levee
     type: INTEGER
@@ -99,6 +101,7 @@ variables:
         transform: identity
         status: verified
   anthesis:
+    stage_date: true
     column: Ant
     description: Date de floraison ou d'anthese
     type: INTEGER
@@ -140,6 +143,7 @@ variables:
         transform: identity
         status: verified
   maturity:
+    stage_date: true
     column: Mat
     description: Date de maturite
     type: INTEGER
@@ -187,6 +191,10 @@ variables:
     unit: kgDM/ha
     models:
       dssat:
+        selected_time:
+          source: PlantGro.OUT
+          field: CWAD
+          scale: 1
         source: Summary.OUT
         field: CWAM
         source_unit: kgDM/ha
@@ -201,6 +209,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: masec(n)
+          scale: 1000
         source: mod_rapport.sti
         field: masec(n)
         source_unit: tDM/ha
@@ -236,6 +248,10 @@ variables:
     unit: tDM/ha
     models:
       dssat:
+        selected_time:
+          source: PlantGro.OUT
+          field: HWAD
+          scale: 0.001
         source: Summary.OUT
         field: HWAM
         source_unit: kgDM/ha
@@ -250,6 +266,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: mafruit
+          scale: 1
         source: mod_rapport.sti
         field: mafruit
         source_unit: tDM/ha
@@ -301,6 +321,10 @@ variables:
     unit: count/m2
     models:
       dssat:
+        selected_time:
+          source: PlantGro.OUT
+          field: G#AD
+          scale: 1
         source: Summary.OUT
         field: H#AM
         source_unit: count/m2
@@ -315,6 +339,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: chargefruit
+          scale: 1
         source: mod_rapport.sti
         field: chargefruit
         source_unit: count/m2
@@ -351,6 +379,10 @@ variables:
     required: false
     models:
       dssat:
+        selected_time:
+          source: PlantN.OUT
+          field: GNAD
+          scale: 1
         source: Summary.OUT
         field: GNAM
         source_unit: kgN/ha
@@ -365,6 +397,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: QNgrain
+          scale: 1
         source: mod_rapport.sti
         field: QNgrain
         source_unit: kgN/ha
@@ -378,6 +414,11 @@ variables:
     unit: m2/m2
     models:
       dssat:
+        selected_time:
+          source: PlantGro.OUT
+          field: LAID
+          scale: 1
+          aggregation: max
         source: Summary.OUT
         field: LAIX
         source_unit: m2/m2
@@ -392,6 +433,11 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: lai(n)
+          scale: 1
+          aggregation: max
         source: mod_rapport.sti
         field: laimax
         source_unit: m2/m2
@@ -514,6 +560,10 @@ variables:
     unit: kgN/ha
     models:
       dssat:
+        selected_time:
+          source: PlantN.OUT
+          field: CNAD
+          scale: 1
         source: Summary.OUT
         field: CNAM
         source_unit: kgN/ha
@@ -528,6 +578,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: QNplante
+          scale: 1
         source: mod_rapport.sti
         field: QNplante
         source_unit: kgN/ha
@@ -549,6 +603,10 @@ variables:
     unit: mm
     models:
       dssat:
+        selected_time:
+          source: ET.OUT
+          field: ESAC
+          scale: 1
         source: Summary.OUT
         field: ESCP
         source_unit: mm
@@ -563,6 +621,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: ces
+          scale: 1
         source: mod_rapport.sti
         field: ces
         source_unit: mm
@@ -598,6 +660,10 @@ variables:
     unit: mm
     models:
       dssat:
+        selected_time:
+          source: ET.OUT
+          field: EPAC
+          scale: 1
         source: Summary.OUT
         field: EPCP
         source_unit: mm
@@ -612,6 +678,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: cep
+          scale: 1
         source: mod_rapport.sti
         field: cep
         source_unit: mm
@@ -678,6 +748,10 @@ variables:
     required: false
     models:
       dssat:
+        selected_time:
+          source: PlantGro.OUT
+          field: LWAD
+          scale: 0.001
         source: Summary.OUT
         field: LWAH
         source_unit: kgDM/ha
@@ -691,6 +765,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: mafeuil
+          scale: 1
         source: mod_rapport.sti
         field: mafeuil
         source_unit: tDM/ha
@@ -705,6 +783,10 @@ variables:
     required: false
     models:
       dssat:
+        selected_time:
+          source: PlantGro.OUT
+          field: RWAD
+          scale: 0.001
         source: PlantGro.OUT
         field: RWAD
         aggregation: last
@@ -722,6 +804,13 @@ variables:
         status: invalid
         reason: end-of-cycle live root biomass is reset to zero; derive from daily output
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          scale: 1
+          fields:
+          - msrac(n)
+          - msracmort
+          operation: sum
         source: mod_rapport.sti
         fields:
         - msrac(n)
@@ -739,6 +828,11 @@ variables:
     required: false
     models:
       dssat:
+        selected_time:
+          source: PlantGro.OUT
+          field: RDPD
+          scale: 100
+          aggregation: max
         source: PlantGro.OUT
         field: RDPD
         aggregation: max
@@ -755,6 +849,11 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: zrac
+          scale: 1
+          aggregation: max
         source: mod_rapport.sti
         field: zrac
         aggregation: max
@@ -770,6 +869,10 @@ variables:
     required: false
     models:
       dssat:
+        selected_time:
+          source: SoilNi.OUT
+          field: NLCC
+          scale: 1
         source: SoilNi.OUT
         field: NLCC
         aggregation: last
@@ -785,6 +888,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: Qles
+          scale: 1
         source: mod_rapport.sti
         field: Qles
         source_unit: kgN/ha
@@ -799,6 +906,10 @@ variables:
     required: false
     models:
       dssat:
+        selected_time:
+          source: SoilNi.OUT
+          field: NIAD
+          scale: 1
         source: SoilNi.OUT
         field: NIAD
         aggregation: last
@@ -814,6 +925,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: azomes
+          scale: 1
         source: mod_rapport.sti
         field: SMN
         source_unit: kgN/ha
@@ -828,6 +943,10 @@ variables:
     required: false
     models:
       dssat:
+        selected_time:
+          source: SoilNi.OUT
+          field: NMNC
+          scale: 1
         source: SoilOrg.OUT
         field: NMNC
         aggregation: last
@@ -843,6 +962,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: Qmin
+          scale: 1
         source: mod_rapport.sti
         field: Qmin
         source_unit: kgN/ha
@@ -857,6 +980,10 @@ variables:
     required: false
     models:
       dssat:
+        selected_time:
+          source: SoilNi.OUT
+          field: NDNC
+          scale: 1
         source: N2O.OUT
         field: NDNC
         aggregation: last
@@ -872,6 +999,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: QNdenit
+          scale: 1
         source: mod_rapport.sti
         field: QNdenit
         source_unit: kgN/ha
@@ -901,6 +1032,10 @@ variables:
         status: verified
         interpretation_condition: equivalent_to_cycle_total_without_intermediate_cuts
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: Qfixtot
+          scale: 1
         source: mod_rapport.sti
         field: Qfixtot
         source_unit: kgN/ha
@@ -929,6 +1064,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: Qem_N2O
+          scale: 1
         source: mod_rapport.sti
         field: Qem_N2O
         source_unit: kgN/ha
@@ -959,6 +1098,10 @@ variables:
         offset: 0.0
         status: verified
       sticsv11:
+        selected_time:
+          source: mod_s*.sti
+          field: totir
+          scale: 1
         source: mod_rapport.sti
         field: totir
         source_unit: mm

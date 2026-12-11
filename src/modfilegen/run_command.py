@@ -177,6 +177,29 @@ def settings(arguments):
         "dailyVariablesConfig": _catalogue(arguments.daily_variables),
     }
 
+    request = getattr(arguments, 'selected_time_outputs', None)
+    if request is not None:
+        from collections.abc import Mapping
+        from modfilegen.output_configuration import OutputConfiguration, OutputConfigurationError, _load_yaml
+        from modfilegen.selected_time_outputs import configured
+        try:
+            if not isinstance(request, Mapping):
+                request = _load_yaml(Path(request))
+            catalogue = OutputConfiguration.from_files(
+                values['outputVariablesConfig'], values['outputSelectionsConfig'],
+                values['profileVariablesConfig'])
+            plan = configured(catalogue, request)
+            if plan.enabled and not (arguments.model == 'dssat' or
+                                     arguments.model == 'stics' and version == 'v11'):
+                raise OutputConfigurationError('selected_time_outputs supports STICS v11 and DSSAT')
+            values['selectedTimeOutputs'] = dict(request)
+            if plan.enabled:
+                values['dailyoutput'] = 1
+        except (OutputConfigurationError, OSError, TypeError) as error:
+            raise Problem(str(error)) from error
+    else:
+        values['selectedTimeOutputs'] = None
+
     if model.version_key:
         values[model.version_key] = version
     if model.mode_key:
@@ -525,6 +548,11 @@ def add_arguments(parser):
     parser.add_argument(
         "--daily-variables", help="the daily variable catalogue, as a file")
     parser.add_argument("--temp", help="scratch directory (default: <out>/temp)")
+    parser.add_argument(
+        '--selected-time-outputs', dest='selected_time_outputs',
+        help='additional SummaryOutput simulations at catalogue stages and days '
+             'after sowing: YAML file, or selected_time_outputs mapping in --config; '
+             'automatically enables daily output')
     parser.add_argument(
         "--daily-output", action="store_true", help="also produce daily output"
     )

@@ -36,6 +36,7 @@ from modfilegen.parameter_resolver import ParameterResolver
 from modfilegen.soil_repository import SoilDataRepository
 from modfilegen.output_configuration import OutputConfiguration
 from .summary_output import transform_summary_dataframe
+from modfilegen.selected_time_outputs import enrich_summary
 from . import dssatcultivarconverter, dssatsoilconverter, dssatxconverter
 from .applicability import NotApplicable
 from . import dssatweatherconverter_v2 as dssatweatherconverter
@@ -1785,6 +1786,10 @@ def main():
             output_selection,
             mode="successive",
         )
+        canonical_summary = enrich_summary(
+            raw_summary, canonical_summary,
+            pd.concat(daily_frames, ignore_index=True, sort=False) if daily_frames else pd.DataFrame(),
+            output_configuration, GlobalVariables.get('selectedTimeOutputs'), 'dssat')
         canonical_summary.to_csv(result_path, index=False)
 
         save_summary = dt == 0 and not canonical_summary.empty

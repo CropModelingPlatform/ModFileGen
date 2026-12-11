@@ -171,13 +171,22 @@ def build_parser():
 def main(argv=None):
     # Before the command line is parsed, because a frozen build is how a
     # parallel worker gets started: there is no interpreter to hand it, so
-    # loky re-executes this program with an interpreter's arguments. Both
-    # calls are no-ops in a normal install. `freeze_support` covers the
-    # stdlib convention, which loky uses for its workers on Windows only;
-    # `serve_if_worker` covers the rest, including the resource tracker,
-    # which no platform exempts. See `modfilegen.frozen`.
-    multiprocessing.freeze_support()
+    # loky re-executes this program with an interpreter's arguments. All
+    # three calls are no-ops in a normal install.
+    #
+    # `serve_if_worker` comes first and covers loky's workers and its
+    # resource tracker, which no platform exempts. `freeze_support` is kept
+    # after it for the stdlib's own convention: it parses `name=value`
+    # pairs, so handing it loky's arguments is what raised `not enough
+    # values to unpack` rather than running a worker.
+    #
+    # `install_worker_command_line` acts in the parent instead, and only on
+    # Windows: loky's frozen branch there emits a command line nothing can
+    # read back, so it is replaced by loky's own `-c` form. See
+    # `modfilegen.frozen`.
     frozen.serve_if_worker()
+    multiprocessing.freeze_support()
+    frozen.install_worker_command_line()
     parser = build_parser()
     # A --config file becomes the run parser's defaults before the real
     # parse, so that a flag on the command line still wins.

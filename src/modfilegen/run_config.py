@@ -116,7 +116,8 @@ def _options(parser: argparse.ArgumentParser):
         for option in action.option_strings:
             if not option.startswith("--") or option in ABOUT_THE_FILE:
                 continue
-            yield option[2:], action
+            yield ("selected_time_outputs" if action.dest == "selected_time_outputs"
+                   else option[2:]), action
             break
 
 
@@ -163,6 +164,16 @@ def load(path, parser: argparse.ArgumentParser) -> Dict[str, Any]:
             # An option left blank in the template is an option not set,
             # which is what a template full of defaults needs in order to
             # stay a template.
+            continue
+        if key == 'selected_time_outputs':
+            if isinstance(value, Mapping):
+                values[action.dest] = dict(value)
+            elif isinstance(value, str):
+                candidate = Path(value).expanduser()
+                values[action.dest] = str(candidate if candidate.is_absolute()
+                                          else (source.parent / candidate).resolve())
+            else:
+                raise ConfigProblem(f'{source}: selected_time_outputs must be a mapping or YAML path')
             continue
         if isinstance(action, argparse._StoreTrueAction):
             if not isinstance(value, bool):
