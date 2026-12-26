@@ -10,7 +10,7 @@ versioned DSSBatch file.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 from time import time
@@ -34,6 +34,7 @@ from modfilegen.weather_coverage import (
 from modfilegen.coordinate_resolver import CoordinateResolver
 from modfilegen.parameter_resolver import ParameterResolver
 from modfilegen.soil_repository import SoilDataRepository
+from modfilegen.run_options import RunOptions
 from modfilegen.output_configuration import OutputConfiguration
 from .summary_output import transform_summary_dataframe
 from modfilegen.selected_time_outputs import enrich_summary
@@ -1191,23 +1192,24 @@ def generate_successive_rotations(group, context, sequence_dir):
         season_database.close()
 
 
-def create_context(
-    mi, md, directory_path, pltfolder, dt, dailyoutput, dssat_version="v47",
-    dssat_executable=None, albedo_strategy="measured",
-):
+def create_context(options, dssat_version="v47"):
+    """Build the per-group context from one :class:`RunOptions`.
+
+    ``options`` is resolved in the parent and handed down whole:
+    ``GlobalVariables`` does not cross into a loky worker, so a value read
+    here would always be the module default.
+    """
     return {
-        "directory_path": directory_path,
-        "pltfolder": pltfolder,
-        "dt": dt,
-        "dailyoutput": dailyoutput,
+        "options": options,
+        "directory_path": options.directory_path,
+        "pltfolder": options.cultivars,
+        "dt": options.delete_intermediate,
+        "dailyoutput": options.daily_output,
         "dssat_version": dssat_version,
-        "albedo_strategy": albedo_strategy,
-        # Resolved in main(): GlobalVariables does not cross into a loky
-        # worker, so a worker that looked it up itself would always get the
-        # default.
-        "dssat_executable": dssat_executable,
-        "master_input_connection": sqlite3.connect(mi),
-        "model_dictionary_connection": sqlite3.connect(md),
+        "albedo_strategy": options.albedo_strategy,
+        "dssat_executable": options.executable,
+        "master_input_connection": sqlite3.connect(options.master_input),
+        "model_dictionary_connection": sqlite3.connect(options.models_dictionary),
     }
 
 
@@ -1624,21 +1626,19 @@ def process_single_row(row, context, directory_path, sequence_dir):
     return dataframe
 
 
-def process_successive_group(
-    group, mi, md, directory_path, temp_dir, pltfolder, dt, dailyoutput,
-    dssat_version="v47", dssat_executable=None, albedo_strategy="measured",
-):
+def process_successive_group(group, dssat_version, options):
+    """Run one rotation group. Everything run-wide is in ``options``."""
+    directory_path = options.directory_path
+    dt = int(options.delete_intermediate)
+    dailyoutput = int(options.daily_output)
     validate_successive_group(group)
     group_id = safe_group_id(group)
-    sequence_dir = os.path.join(temp_dir, group_id)
+    sequence_dir = os.path.join(options.temp_dir, group_id)
     shutil.rmtree(sequence_dir, ignore_errors=True)
     Path(sequence_dir).mkdir(parents=True, exist_ok=True)
     print(f"Processing DSSAT successive group {group_key(group)} with {len(group)} simulation(s)", flush=True)
 
-    context = create_context(
-        mi, md, directory_path, pltfolder, dt, dailyoutput, dssat_version,
-        dssat_executable, albedo_strategy,
-    )
+    context = create_context(options, dssat_version)
     try:
         coordinate_resolver = CoordinateResolver(context["master_input_connection"])
         prefetch_soil_services(context, group, coordinate_resolver)
@@ -1710,13 +1710,20 @@ def main():
     directory_path = GlobalVariables.get("directorypath", os.getcwd())
     pltfolder = GlobalVariables.get("pltfolder")
     nthreads = max(1, int(GlobalVariables.get("nthreads", 4)))
-    dt = int(GlobalVariables.get("dt", 0))
-    dailyoutput = int(GlobalVariables.get("dailyoutput", 0))
     dssat_version = GlobalVariables.get("dssat_version", "v47")
     batch_filename_for_version(dssat_version)
-    dssat_executable = dssatrunner.resolve_executable(dssat_version)
-    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
     temp_dir = GlobalVariables.get("tempDir") or os.path.join(directory_path, "temp_dssat_successive")
+    # Gathered once, in the parent, and sent whole to every worker. The
+    # engine especially: a worker resolving it would search its own
+    # environment, not the caller's. ``temp_dir`` carries the fallback
+    # this entry point has always applied.
+    options = replace(
+        RunOptions.from_globals(
+            executable=dssatrunner.resolve_executable(dssat_version),
+        ),
+        temp_dir=temp_dir,
+    )
+    dt = int(options.delete_intermediate)
 
     if not mi or not md:
         raise ValueError("dbMasterInput and dbModelsDictionary must be set in GlobalVariables")
@@ -1743,19 +1750,7 @@ def main():
     try:
         with parallel_backend("loky", n_jobs=nthreads):
             results = Parallel()(
-                delayed(process_successive_group)(
-                    group,
-                    mi,
-                    md,
-                    directory_path,
-                    temp_dir,
-                    pltfolder,
-                    dt,
-                    dailyoutput,
-                    dssat_version,
-                    dssat_executable,
-                    albedo_strategy,
-                )
+                delayed(process_successive_group)(group, dssat_version, options)
                 for group in groups
             )
 
@@ -1774,12 +1769,8 @@ def main():
             return None
 
         raw_summary = pd.concat(summary_frames, ignore_index=True)
-        output_configuration = OutputConfiguration.from_files(
-            GlobalVariables.get("outputVariablesConfig"),
-            GlobalVariables.get("outputSelectionsConfig"),
-            GlobalVariables.get("profileVariablesConfig"),
-        )
-        output_selection = GlobalVariables.get("outputSelection", "legacy")
+        output_configuration = OutputConfiguration.from_files(*options.output_catalogues)
+        output_selection = options.output_selection
         canonical_summary = transform_summary_dataframe(
             raw_summary,
             output_configuration,
@@ -1793,6 +1784,7 @@ def main():
         canonical_summary.to_csv(result_path, index=False)
 
         save_summary = dt == 0 and not canonical_summary.empty
+        dailyoutput = int(options.daily_output)
         save_daily = dailyoutput == 1 and bool(daily_frames)
         if save_summary or save_daily:
             save_successive_outputs(

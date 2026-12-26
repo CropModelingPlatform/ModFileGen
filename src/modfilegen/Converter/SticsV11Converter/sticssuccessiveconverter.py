@@ -26,6 +26,8 @@ from modfilegen.coordinate_resolver import CoordinateResolver
 from modfilegen.soil_repository import SoilDataRepository
 from modfilegen.irrigation_repository import IrrigationRepository
 from modfilegen.output_configuration import OutputConfiguration
+from dataclasses import replace
+from modfilegen.run_options import RunOptions
 from modfilegen.Converter.SticsConverter.summary_output import (
     build_rap_mod,
     stics_report_fields,
@@ -391,47 +393,43 @@ def load_static_stics_files(package):
 
 
 def create_context(
-    mi, md, directory_path, temp_dir, pltfolder, package, dt,
-    soil_ids=None, q0_strategy="default", management_ids=None, point_ids=None,
-    ini_ids=None,
-    stics_executable=None, albedo_strategy="measured", output_options=None,
+    options, soil_ids=None, management_ids=None, point_ids=None, ini_ids=None,
 ):
-    template_rap, var, prof = load_static_stics_files(package)
-    # Resolved in main() and handed down, like the executable and the
-    # strategies: GlobalVariables does not cross into a loky worker, so
-    # read here they would always be the module defaults -- no catalogue
-    # and "legacy" -- and the output configuration would take effect at
-    # one thread and not above it. rap.mod is a generated input, so the
-    # difference is in what STICS is asked to write.
-    options = output_options or {}
-    output_configuration = OutputConfiguration.from_files(
-        options.get("outputVariablesConfig"),
-        options.get("outputSelectionsConfig"),
-        options.get("profileVariablesConfig"),
-    )
-    output_selection = options.get("outputSelection", "legacy")
+    """Build the per-batch context from one :class:`RunOptions`.
+
+    ``options`` is resolved once in the parent process and handed down
+    whole. Nothing here reads ``GlobalVariables``: it does not cross into
+    a loky worker, so a value read here would always be the module
+    default -- no output catalogue, ``"legacy"``, ``"measured"`` -- and
+    the configuration would take effect at one thread and not above it.
+    ``rap.mod`` is a generated input, so the difference shows up in what
+    STICS is asked to write.
+    """
+    template_rap, var, prof = load_static_stics_files(options.package)
+    output_configuration = OutputConfiguration.from_files(*options.output_catalogues)
+    output_selection = options.output_selection
     rap = build_rap_mod(
         output_configuration, output_selection, template_rap, model="sticsv11"
     )
-    rap, var = stics_inputs(rap, var, output_configuration, options.get('selectedTimeOutputs'))
+    rap, var = stics_inputs(
+        rap, var, output_configuration, options.selected_time_outputs
+    )
     report_fields = tuple(line.strip() for line in rap.splitlines()[5:] if line.strip())
     context = {
-        "directory_path": directory_path,
-        "temp_dir": temp_dir,
-        "pltfolder": pltfolder,
-        "dt": dt,
+        "options": options,
+        "directory_path": options.directory_path,
+        "temp_dir": options.temp_dir,
+        "pltfolder": options.cultivars,
+        "dt": options.delete_intermediate,
         "rap": rap,
         "var": var,
         "prof": prof,
-        "tempopar": common_tempopar(md),
-        "tempoparv6": common_tempoparv6(md),
-        "master": sqlite3.connect(mi),
-        "dictionary": sqlite3.connect(md),
-        "q0_strategy": q0_strategy,
-        # Resolved in main(): GlobalVariables does not cross into a loky
-        # worker, so a worker that looked it up itself would always get the
-        # default.
-        "stics_executable": stics_executable,
+        "tempopar": common_tempopar(options.models_dictionary),
+        "tempoparv6": common_tempoparv6(options.models_dictionary),
+        "master": sqlite3.connect(options.master_input),
+        "dictionary": sqlite3.connect(options.models_dictionary),
+        "q0_strategy": options.q0_strategy,
+        "stics_executable": options.executable,
         "output_configuration": output_configuration,
         "output_selection": output_selection,
         "report_header": ";".join([
@@ -443,7 +441,7 @@ def create_context(
     }
     context['rap'], context['var'] = stics_inputs(
         context['rap'], context['var'], output_configuration,
-        options.get('selectedTimeOutputs'))
+        options.selected_time_outputs)
     soil_ids = set(soil_ids or ())
     context["parameter_resolver"] = ParameterResolver(
         context["dictionary"], context["master"]
@@ -463,7 +461,7 @@ def create_context(
     context["coordinate_resolver"] = CoordinateResolver(context["master"])
     context["coordinate_resolver"].prefetch(set(point_ids or ()))
     context["soil_repository"] = SoilDataRepository(
-        context["master"], albedo_strategy=albedo_strategy)
+        context["master"], albedo_strategy=options.albedo_strategy)
     context["soil_repository"].prefetch(soil_ids)
     context["irrigation_repository"] = IrrigationRepository(context["master"])
     context["irrigation_repository"].prefetch_managements(
@@ -601,19 +599,18 @@ def collect_reports(
     return dataframes
 
 
-def process_simulation(
-    simulation, mi, md, directory_path, temp_dir, pltfolder, package, dt,
-    dailyoutput=0, q0_strategy="default", context=None,
-):
+def process_simulation(simulation, options, context=None):
+    """Run one rotation. ``context`` is reused across a batch when given."""
+    directory_path = options.directory_path
+    dailyoutput = int(options.daily_output)
     owns_context = context is None
     if owns_context:
         context = create_context(
-            mi, md, directory_path, temp_dir, pltfolder, package, dt,
+            options,
             soil_ids={simulation["idsoil"]},
             management_ids={simulation["idMangt"]},
             point_ids={simulation["idPoint"]},
             ini_ids={simulation["idIni"]},
-            q0_strategy=q0_strategy,
         )
     usm_dirs = []
     dataframes = []
@@ -680,7 +677,7 @@ def process_simulation(
         if owns_context:
             context["master"].close()
             context["dictionary"].close()
-        if dt == 1:
+        if int(options.delete_intermediate) == 1:
             for usmdir in usm_dirs:
                 shutil.rmtree(usmdir, ignore_errors=True)
 
@@ -696,29 +693,18 @@ def process_simulation(
     return summary, daily, profile
 
 
-def process_simulation_batch(
-    simulations, mi, md, directory_path, temp_dir, pltfolder, package, dt,
-    dailyoutput=0, q0_strategy="default", stics_executable=None,
-    albedo_strategy="measured", output_options=None,
-):
+def process_simulation_batch(simulations, options):
     """Process several simulations with one shared, prefetched context."""
     context = create_context(
-        mi, md, directory_path, temp_dir, pltfolder, package, dt,
+        options,
         soil_ids={simulation["idsoil"] for simulation in simulations},
         management_ids={simulation["idMangt"] for simulation in simulations},
         point_ids={simulation["idPoint"] for simulation in simulations},
         ini_ids={simulation["idIni"] for simulation in simulations},
-        q0_strategy=q0_strategy,
-        stics_executable=stics_executable,
-        albedo_strategy=albedo_strategy,
-        output_options=output_options,
     )
     try:
         return [
-            process_simulation(
-                simulation, mi, md, directory_path, temp_dir, pltfolder,
-                package, dt, dailyoutput, q0_strategy, context=context,
-            )
+            process_simulation(simulation, options, context=context)
             for simulation in simulations
         ]
     finally:
@@ -736,17 +722,6 @@ def main(simulations=None):
     temp_dir = GlobalVariables.get("tempDir") or os.path.join(directory_path, "temp")
     package = GlobalVariables.get("package") or str(Path(__file__).resolve().parents[3])
     nthreads = max(1, int(GlobalVariables.get("nthreads", 1)))
-    dt = int(GlobalVariables.get("dt", 0))
-    dailyoutput = int(GlobalVariables.get("dailyoutput", 0))
-    q0_strategy = GlobalVariables.get("sticsv11Q0Strategy", "default")
-    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
-    output_options = {
-        name: GlobalVariables.get(name)
-        for name in ("outputVariablesConfig", "outputSelectionsConfig",
-                     "profileVariablesConfig", "selectedTimeOutputs")
-    }
-    output_options["outputSelection"] = GlobalVariables.get(
-        "outputSelection", "legacy")
 
     if not mi or not md:
         raise ValueError("dbMasterInput and dbModelsDictionary must be configured")
@@ -767,12 +742,17 @@ def main(simulations=None):
 
     batches = [simulations[index::nthreads] for index in range(nthreads)]
     batches = [batch for batch in batches if batch]
+    # Gathered once, in the parent. The engine especially: a loky worker
+    # cannot reach the configuration that names it. ``temp_dir`` and
+    # ``package`` carry the fallbacks this entry point has always applied
+    # when the configuration leaves them empty.
+    options = replace(
+        RunOptions.from_globals(executable=sticsrunner.resolve_executable()),
+        temp_dir=temp_dir,
+        package=package,
+    )
     batch_results = Parallel(n_jobs=nthreads, backend="loky")(
-        delayed(process_simulation_batch)(
-            batch, mi, md, directory_path, temp_dir, pltfolder, package, dt,
-            dailyoutput, q0_strategy, sticsrunner.resolve_executable(),
-            albedo_strategy, output_options,
-        )
+        delayed(process_simulation_batch)(batch, options)
         for batch in batches
     )
     results = [result for batch in batch_results for result in batch]
@@ -798,12 +778,8 @@ def main(simulations=None):
         print("No STICS reports produced.", flush=True)
         return None
 
-    output_configuration = OutputConfiguration.from_files(
-        GlobalVariables.get("outputVariablesConfig"),
-        GlobalVariables.get("outputSelectionsConfig"),
-        GlobalVariables.get("profileVariablesConfig", "selectedTimeOutputs"),
-    )
-    output_selection = GlobalVariables.get("outputSelection", "legacy")
+    output_configuration = OutputConfiguration.from_files(*options.output_catalogues)
+    output_selection = options.output_selection
     raw_summary = pd.concat(frames, ignore_index=True, sort=False)
     canonical_summary = transform_summary_dataframe(
         raw_summary, output_configuration, output_selection, model="sticsv11"
@@ -811,12 +787,12 @@ def main(simulations=None):
     canonical_summary = enrich_summary(
         raw_summary, canonical_summary,
         pd.concat(daily_frames, ignore_index=True, sort=False) if daily_frames else pd.DataFrame(),
-        output_configuration, GlobalVariables.get('selectedTimeOutputs'), 'sticsv11')
+        output_configuration, options.selected_time_outputs, 'sticsv11')
     result_path = Path(directory_path) / f"{uuid.uuid4()}_stics_successive.csv"
     canonical_summary.to_csv(result_path, index=False)
     print(f"Results saved to {result_path}", flush=True)
 
-    if dt == 0:
+    if int(options.delete_intermediate) == 0:
         connection = sqlite3.connect(mi)
         try:
             added_columns = output_configuration.replace_model_summary_rows(
@@ -828,7 +804,7 @@ def main(simulations=None):
         if added_columns:
             print("SummaryOutput columns added: " + ", ".join(added_columns), flush=True)
         print(f"✅ {len(canonical_summary)} rows inserted into SummaryOutput.", flush=True)
-        if int(dailyoutput) == 1:
+        if int(options.daily_output) == 1:
             # The same two writers the standard path uses, so a successive
             # run lands in the same two tables with the same columns.
             save_daily_output(

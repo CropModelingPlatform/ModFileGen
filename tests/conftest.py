@@ -196,3 +196,46 @@ def global_variables():
     finally:
         GlobalVariables.clear()
         GlobalVariables.update(snapshot)
+
+
+@pytest.fixture
+def run_options():
+    """Factory for a :class:`RunOptions` with every field filled.
+
+    ``RunOptions`` deliberately has no field default, so that a forgotten
+    one is a ``TypeError`` in the parent process rather than a quiet
+    substitution in a worker. A test that cares about one field should
+    not therefore have to spell out the other eighteen: this factory
+    gives a neutral run and takes the fields the test is about.
+    """
+    from modfilegen.run_options import RunOptions
+
+    def make(**overrides):
+        fields = dict(
+            master_input="",
+            models_dictionary="",
+            directory_path="",
+            temp_dir="",
+            cultivars=None,
+            package=None,
+            delete_intermediate=0,
+            daily_output=0,
+            third_year=0,
+            albedo_strategy="measured",
+            q0_strategy="default",
+            executable=None,
+            output_selection="legacy",
+            output_variables=None,
+            output_selections=None,
+            profile_variables=None,
+            daily_selection="legacy",
+            daily_variables=None,
+            selected_time_outputs=None,
+        )
+        unknown = set(overrides) - set(fields)
+        if unknown:
+            raise TypeError(f"RunOptions has no {sorted(unknown)}")
+        fields.update(overrides)
+        return RunOptions(**fields)
+
+    return make

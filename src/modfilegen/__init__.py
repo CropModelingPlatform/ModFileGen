@@ -45,5 +45,16 @@ GlobalVariables = {"storeNumMinSimu" : 0,
                     "profileVariablesConfig": None,
                     "outputSelection": "legacy",
                     "dailyVariablesConfig": None,
-                    "dailySelection": "legacy"
+                    "dailySelection": "legacy",
+                    # Declared here because a default belongs in one place.
+                    # These three were read with a default at the point of
+                    # use and never declared, so there was no single answer
+                    # to "what is it when nothing sets it". Empty means
+                    # "not set": RunOptions.from_globals turns
+                    # directorypath into the working directory and
+                    # pltfolder into None, once, rather than each caller
+                    # doing it differently.
+                    "directorypath": "",
+                    "pltfolder": "",
+                    "selectedTimeOutputs": None,
                      }

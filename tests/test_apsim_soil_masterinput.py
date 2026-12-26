@@ -143,7 +143,23 @@ def test_chunk_reuses_soil_and_writes_each_simulation(connections, tmp_path, mon
     monkeypatch.setattr(ApsimSoilConverter, 'export', tracked)
     rows = [dict(idsim=name, idPoint='point', StartYear=2000, EndYear=2001,
                  idsoil=soil_id, idMangt='management') for name in ('first', 'second')]
-    orchestrator.process_chunk(rows, str(mi_path), str(md_path), str(tmp_path), None, 0, None)
+    # The run's configuration is one object now, built the way main()
+    # builds it. Spelling it out is the point: the old call passed seven
+    # positional arguments and left the eighth, albedoStrategy, to a
+    # default nobody could see from here.
+    from modfilegen import GlobalVariables
+    from modfilegen.run_options import RunOptions
+
+    for key, value in {
+        "dbMasterInput": str(mi_path),
+        "dbModelsDictionary": str(md_path),
+        "directorypath": str(tmp_path),
+        "tempDir": str(tmp_path),
+        "dt": 0,
+    }.items():
+        monkeypatch.setitem(GlobalVariables, key, value)
+    options = RunOptions.from_globals(executable=None)
+    orchestrator.process_chunk(rows, None, None, options)
     assert calls == [soil_id]
     assert (tmp_path / 'first' / 'Soil.apsimx').read_text() == (tmp_path / 'second' / 'Soil.apsimx').read_text()
     for name in ('first', 'second'):

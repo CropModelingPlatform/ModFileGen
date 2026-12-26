@@ -15,6 +15,7 @@ from modfilegen import text_files
 from modfilegen import GlobalVariables, engines
 from modfilegen.weather_coverage import keep_simulations_with_weather
 from modfilegen.converter import Converter
+from modfilegen.run_options import RunOptions
 from modfilegen.soil_repository import SoilDataRepository
 from modfilegen.parameter_resolver import ParameterResolver
 from . import apsimweatherconverter, apsimsoilconverter, apsimmanagementconverter, apsiminitconverter
@@ -140,26 +141,28 @@ def write_file(directory, filename, content):
         print(f"Error writing file {filename}: {e}")
 
 
-def process_chunk(*args):
-    """
-    Process a chunk of simulations in parallel.
-    
+def process_chunk(chunk, apsim_path, template_apsimx, options):
+    """Process a chunk of simulations in parallel.
+
     Args:
         chunk: DataFrame chunk with simulation rows
-        mi: Path to MasterInput database
-        md: Path to ModelDictionary database
-        directoryPath: Base output directory
-        apsim_path: Path to APSIM executable
-        dt: Delete temporary files flag (0=keep, 1=delete)
-        template_apsimx: Path to existing .apsimx template file (optional)
-        
+        apsim_path: Path to the APSIM executable
+        template_apsimx: Path to an existing .apsimx template, or None
+        options: :class:`~modfilegen.run_options.RunOptions`, built once
+            in ``main()``. The databases, the directories and every
+            run-wide switch come from it; it replaced a tail of
+            positional arguments read back by index, where a caller that
+            stopped short left an option at its default rather than
+            failing.
+
     Returns:
         DataFrame with simulation results
     """
-    chunk, mi, md, directoryPath, apsim_path, dt, template_apsimx, *options = args
-    # Resolved in main(): GlobalVariables does not cross into a loky
-    # worker, so a worker that looked it up would always get the default.
-    albedo_strategy = options[0] if options else "measured"
+    mi = options.master_input
+    md = options.models_dictionary
+    directoryPath = options.directory_path
+    dt = options.delete_intermediate
+    albedo_strategy = options.albedo_strategy
     dataframes = []
     
     # Cache for weather and soil data to avoid regeneration
@@ -840,8 +843,8 @@ def main():
     
     # Create args list for parallel processing
     import uuid
-    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
-    args_list = [(chunk, mi, md, directoryPath, apsim_path, dt, template_apsimx, albedo_strategy) for chunk in chunks]
+    options = RunOptions.from_globals(executable=apsim_path)
+    args_list = [(chunk, apsim_path, template_apsimx, options) for chunk in chunks]
     del chunks  # Free chunks list after creating args_list
     
     # Create unique result file name

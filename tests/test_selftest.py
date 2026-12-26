@@ -273,3 +273,27 @@ def test_the_fixture_command_builds_them(capsys, tmp_path):
     assert cli.main(["fixture", "--out", str(tmp_path)]) == 0
     assert (tmp_path / "masterinput.db").is_file()
     assert "agriscale run" in capsys.readouterr().out
+
+
+def test_the_parallel_path_is_one_of_the_platform_checks(tmp_path):
+    """The standalone build's parallel defect was invisible to every check
+    it had: the CI probe sent loky's posix argument form on all three
+    runners, so the Windows job passed while Windows was broken. A check
+    that starts a real pool cannot be wrong about the form."""
+    named = dict(selftest.platform_checks(tmp_path))
+
+    assert "work runs in a real parallel worker" in named
+
+
+def test_a_real_two_worker_pool_runs_outside_this_process():
+    assert selftest._check_parallel_workers() is None
+
+
+def test_the_probe_a_worker_runs_is_picklable_by_name():
+    """A worker receives it by reference, and in a frozen build the worker
+    is a second copy of the program that imports this module to find it."""
+    import pickle
+
+    restored = pickle.loads(pickle.dumps(selftest._worker_probe))
+
+    assert restored(3)[0] == 9

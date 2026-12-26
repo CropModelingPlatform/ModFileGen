@@ -4,6 +4,7 @@ from modfilegen.coordinate_resolver import CoordinateResolver
 from modfilegen import text_files
 from modfilegen.converter import Converter
 from modfilegen.parameter_resolver import ParameterResolver
+from modfilegen.run_options import RunOptions
 from modfilegen.soil_repository import SoilDataRepository
 from modfilegen.irrigation_repository import IrrigationRepository
 from modfilegen.output_configuration import (
@@ -1005,14 +1006,29 @@ def write_file(directory, filename, content):
     except Exception as e:
         print(f"Error writing file {filename} in {directory}: {e}")
         
-def process_chunk(*args):
-    chunk, mi, md, tpv6,tppar, directoryPath,pltfolder, rap, var, prof, dt, tempDir, *options = args
-    dailyoutput = int(options[0]) if options else 0
-    q0_strategy = options[1] if len(options) > 1 else "default"
+def process_chunk(chunk, tpv6, tppar, rap, var, prof, options):
+    """Run one chunk of standard simulations.
+
+    ``options`` is a :class:`~modfilegen.run_options.RunOptions`. The
+    four values below used to arrive as a positional tail read by index,
+    and this worker is where that cost the most: ``process_routed_chunk``
+    stopped at ``q0_strategy``, so for four months every routed run took
+    ``albedo_strategy = "measured"`` whatever was asked and resolved the
+    engine inside the worker -- with nothing failing, because a short
+    tuple is legal.
+    """
+    mi = options.master_input
+    md = options.models_dictionary
+    directoryPath = options.directory_path
+    pltfolder = options.cultivars
+    tempDir = options.temp_dir
+    dt = options.delete_intermediate
+    dailyoutput = int(options.daily_output)
+    q0_strategy = options.q0_strategy
     # Resolved in main(): GlobalVariables does not cross into a loky worker,
     # so a worker that looked it up itself would always get the default.
-    stics_executable = options[2] if len(options) > 2 else None
-    albedo_strategy = options[3] if len(options) > 3 else "measured"
+    stics_executable = options.executable
+    albedo_strategy = options.albedo_strategy
     dataframes = []
     # Apply series of functions to each row in the chunk
     weathertable = {}
@@ -1085,7 +1101,7 @@ def process_chunk(*args):
                     report_file = Path(usmdir) / report_name
                     if report_file.exists():
                         report_file.unlink()
-            if dailyoutput == 1:
+            if int(options.daily_output) == 1:
                 for daily_file in Path(usmdir).glob("mod_s*.sti"):
                     daily_file.unlink()
                 for profile_file in Path(usmdir).glob("mod_profil*.sti"):
@@ -1376,159 +1392,19 @@ def chunk_data(data, parts, chunk_size):    # values, num_sublists
     sublists = [data[i * k + min(i, m):(i + 1) * k + min(i + 1, m)] for i in range(parts * chunk_size)]
     return sublists
 
-def process_chunk_safe(idx, args):
-    try:
-        chunk_df = process_chunk(*args)
-        return idx, chunk_df, None
-    except Exception:
-        return idx, None, traceback.format_exc()
+# `process_chunk_safe` lived here: the error-trapping wrapper the standard
+# dispatcher used before `process_routed_chunk` took over, in dfb26abdd.
+# It had no caller left, and the other two converters keep their own copy.
     
     
-def _main_standard(simulations=None):
-    mi = GlobalVariables.get("dbMasterInput")
-    md = GlobalVariables.get("dbModelsDictionary")
-    directoryPath = GlobalVariables.get("directorypath", os.getcwd())
-    pltfolder = GlobalVariables.get("pltfolder")
-    nthreads = GlobalVariables.get("nthreads", 4)
-    dt = GlobalVariables.get("dt", 1)
-    dailyoutput = int(GlobalVariables.get("dailyoutput", 0))
-    q0_strategy = GlobalVariables.get("sticsv11Q0Strategy", "default")
-    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
-    parts = GlobalVariables.get("parts", 1)
-    tempDir = GlobalVariables.get("tempDir")
-    package = GlobalVariables.get("package")
-
-    if not mi or not md:
-        raise ValueError("dbMasterInput and dbModelsDictionary must be set in GlobalVariables")
-
-    os.makedirs(directoryPath, exist_ok=True)
-    os.makedirs(tempDir, exist_ok=True)
-    
-    rap, var, prof = model_files(package)
-    selected_request = GlobalVariables.get('selectedTimeOutputs')
-    if selected_request:
-        catalogue = OutputConfiguration.from_files(
-            GlobalVariables.get('outputVariablesConfig'), GlobalVariables.get('outputSelectionsConfig'),
-            GlobalVariables.get('profileVariablesConfig'))
-        rap, var = stics_inputs(rap, var, catalogue, selected_request)
-    export(mi, md)
-
-    tppar = common_tempopar(md)
-    tpv6 = common_tempoparv6(md)
-
-    if simulations is None:
-        simulations = keep_simulations_with_weather(
-            fetch_data_from_sqlite(mi), mi, "Stics", directoryPath
-        )
-    data = simulations
-    # Split data into chunks
-    chunks = chunk_data(data, parts, chunk_size=nthreads)
-    n_simulations = len(data)
-    print(f"📊 Total simulations to process: {len(data)}", flush=True)
-    del data  # Free original data list after chunking
-    # Create a Pool of worker processes
-    import uuid
-    stics_executable = sticsrunner.resolve_executable()
-    args_list = [
-        (chunk, mi, md, tpv6, tppar, directoryPath, pltfolder, rap, var, prof,
-         dt, tempDir, dailyoutput, q0_strategy, stics_executable,
-         albedo_strategy)
-        for chunk in chunks
-    ]
-    del chunks  # Free chunks list after creating args_list
-    # create a random name
-    result_name = str(uuid.uuid4()) + "_stics"
-    result_path = os.path.join(directoryPath, f"{result_name}.csv")
-    while os.path.exists(result_path):
-        result_name = str(uuid.uuid4()) + "_stics"
-        result_path = os.path.join(directoryPath, f"{result_name}.csv")
-    try:
-        start = time()
-        
-        # Use joblib Parallel with loky backend, write results directly to final file
-        print(f"Processing {len(args_list)} chunks...", flush=True)
-        
-        write_header = True
-        total_chunks_written = 0
-        MAX_SIMULATIONS_IN_MEMORY = 100000  # Adjust this threshold based on available memory and typical simulation size
-        
-        if n_simulations <= MAX_SIMULATIONS_IN_MEMORY:
-            print(f"Using in-memory concatenation for {n_simulations} simulations", flush=True)
-            processed_data_chunks = Parallel(n_jobs=nthreads, backend="loky")(
-                delayed(process_chunk)(*args) for args in args_list
-            )
-
-            processed_data_chunks = [
-                df for df in processed_data_chunks
-                if df is not None and not df.empty
-            ]
-
-            if processed_data_chunks:
-                processed_data = pd.concat(processed_data_chunks, ignore_index=True)
-                processed_data.to_csv(result_path, index=False)
-
-                print(
-                    f"✅ Written {len(processed_data)} rows to {result_path}",
-                    flush=True
-                )
-
-                del processed_data
-            else:
-                print("No data to process.")
-                return
-
-            del processed_data_chunks
-            gc.collect()
-        
-        else:
-            print(f"Using chunked processing for {n_simulations} simulations", flush=True)            
-            results = Parallel(
-                n_jobs=nthreads,
-                backend="loky",
-                return_as="generator_unordered",
-                batch_size="auto"
-            )(
-                delayed(process_chunk_safe)(i, args)
-                for i, args in enumerate(args_list)
-            )        
-
-            for idx, chunk_df, error in results:
-                if error is not None:
-                    print(f"❌ Chunk {idx + 1}/{len(args_list)} failed:\n{error}", flush=True)
-                    continue
-
-                if chunk_df is not None and not chunk_df.empty:
-                    chunk_df.to_csv(
-                        result_path,
-                        mode="a",
-                        header=write_header,
-                        index=False
-                    )
-                    write_header = False
-                    total_chunks_written += 1
-
-                    print(
-                        f"✅ Chunk {idx + 1}/{len(args_list)}: "
-                        f"{len(chunk_df)} rows written",
-                        flush=True
-                    )
-
-                del chunk_df
-                gc.collect()
-            
-            if total_chunks_written == 0:
-                print("No data to process.")
-                return
-        
-        print(f"✅ Results saved to {result_path}")
-        print(f"STICS total time: {time()-start:.2f}s", flush=True)
-
-        return result_path
-
-    except Exception as ex:  
-        print("Error during processing:", ex)
-        traceback.print_exc() 
-        raise
+# `_main_standard` lived here. It was the standard dispatcher until
+# dfb26abdd (2026-07-21) introduced `main()` and `process_routed_chunk`,
+# and it had no caller from that day on. Nothing said so: the name still
+# announced it as the standard entry point, and four months later
+# e8ca26396 threaded `albedo_strategy` through it -- correctly -- while
+# the live chain went on without it. Dead code that carries the right
+# answer is worse than none, so it is gone rather than kept for
+# reference; `main()` below is the only dispatcher.
 
 
 def partition_simulations(master_input, simulations):
@@ -1608,11 +1484,19 @@ def build_balanced_simulation_chunks(simulations, weights, number_of_chunks):
 
 def process_routed_chunk(
     chunk_index, total_chunks, chunk, weights, successive_ids,
-    mi, md, tpv6, tppar, directory_path, pltfolder,
-    rap, var, prof, dt, temp_dir, package, dailyoutput,
-    q0_strategy="default",
+    tpv6, tppar, rap, var, prof, options,
 ):
-    """Process one balanced chunk containing standard and successive idsim rows."""
+    """Process one balanced chunk containing standard and successive idsim rows.
+
+    Every run-wide value is in ``options`` and is forwarded whole, which
+    is the point: this function used to list them one by one and its list
+    stopped at ``q0_strategy``. ``process_chunk`` expected
+    ``stics_executable`` and ``albedo_strategy`` after that, and
+    ``process_simulation_batch`` those two plus ``output_options``, so
+    each routed run silently used ``albedoStrategy = "measured"``,
+    resolved the engine inside a loky worker, and dropped the selected
+    output variables for its successive rows.
+    """
     from . import sticssuccessiveconverter
 
     standard_rows = [
@@ -1624,16 +1508,15 @@ def process_routed_chunk(
     profile_frames = []
     if standard_rows:
         standard_frame = process_chunk(
-            standard_rows, mi, md, tpv6, tppar, directory_path, pltfolder,
-            rap, var, prof, dt, temp_dir, dailyoutput, q0_strategy,
+            standard_rows, tpv6, tppar, rap, var, prof, options,
         )
         if standard_frame is not None and not standard_frame.empty:
             frames.append(standard_frame)
-        if int(dailyoutput) == 1:
+        if int(options.daily_output) == 1:
             for simulation in standard_rows:
                 daily_frames.extend(
                     collect_daily_outputs(
-                        directory_path,
+                        options.directory_path,
                         str(simulation["idsim"]),
                         simulation["idsim"],
                         1,
@@ -1642,7 +1525,7 @@ def process_routed_chunk(
                 )
                 profile_frames.extend(
                     collect_profile_outputs(
-                        directory_path,
+                        options.directory_path,
                         str(simulation["idsim"]),
                         simulation["idsim"],
                         1,
@@ -1655,8 +1538,7 @@ def process_routed_chunk(
     ]
     if successive_rows:
         successive_results = sticssuccessiveconverter.process_simulation_batch(
-            successive_rows, mi, md, directory_path, temp_dir, pltfolder,
-            package, dt, dailyoutput, q0_strategy,
+            successive_rows, options,
         )
         for frame, daily, profile in successive_results:
             if frame is not None and not frame.empty:
@@ -1843,9 +1725,6 @@ def main():
     package = GlobalVariables.get("package")
     nthreads = max(1, int(GlobalVariables.get("nthreads", 4)))
     parts = max(1, int(GlobalVariables.get("parts", 1)))
-    dt = int(GlobalVariables.get("dt", 1))
-    dailyoutput = int(GlobalVariables.get("dailyoutput", 0))
-    q0_strategy = GlobalVariables.get("sticsv11Q0Strategy", "default")
     if not md or not pltfolder or not temp_dir or not package:
         raise ValueError(
             "dbModelsDictionary, pltfolder, tempDir and package must be configured"
@@ -1863,6 +1742,14 @@ def main():
         rap, var = stics_inputs(rap, var, catalogue, selected_request)
     tppar = common_tempopar(md)
     tpv6 = common_tempoparv6(md)
+
+    # One place where the run-wide values are gathered, resolved here in
+    # the parent and sent whole to every worker. The engine in particular
+    # must be resolved before the fork: a loky worker has no access to the
+    # configuration that names it.
+    options = RunOptions.from_globals(
+        executable=sticsrunner.resolve_executable(),
+    )
 
     weights = get_simulation_weights(mi, simulations)
     chunks = build_balanced_simulation_chunks(
@@ -1894,9 +1781,7 @@ def main():
     processed_chunks = Parallel(n_jobs=nthreads, backend="loky")(
         delayed(process_routed_chunk)(
             chunk_index, len(chunks), chunk, weights, successive_ids,
-            mi, md, tpv6, tppar, directory_path,
-            pltfolder, rap, var, prof, dt, temp_dir, package, dailyoutput,
-            q0_strategy,
+            tpv6, tppar, rap, var, prof, options,
         )
         for chunk_index, chunk in enumerate(chunks)
     )
@@ -1941,7 +1826,7 @@ def main():
                 raw[field] = raw[definition['column']]
         canonical = transform_summary_dataframe(raw, catalogue, GlobalVariables.get('outputSelection', 'legacy'), model='sticsv11')
         enrich_summary(raw, canonical, daily_result, catalogue, selected_request, 'sticsv11').to_csv(result_path, index=False)
-    if dailyoutput == 1:
+    if int(options.daily_output) == 1:
         save_daily_output(daily_result, mi)
         profile_result = (
             pd.concat(profile_frames, ignore_index=True, sort=False)

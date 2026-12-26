@@ -2,6 +2,7 @@ from modfilegen import GlobalVariables
 from modfilegen.weather_coverage import keep_simulations_with_weather
 from modfilegen.coordinate_resolver import CoordinateResolver
 from modfilegen import text_files
+from modfilegen.run_options import RunOptions
 from modfilegen.converter import Converter
 from modfilegen.output_configuration import (
     DailyOutputConfiguration, OutputConfiguration, coerce_overflow)
@@ -950,20 +951,30 @@ def write_file(directory, filename, content):
     except Exception as e:
         print(f"Error writing file {filename} in {directory}: {e}")
         
-def process_chunk(*args):
+def process_chunk(chunk, idx, tpv6, tppar, rap, var, prof, options):
+    """Run one chunk of simulations.
+
+    ``tpv6``, ``tppar``, ``rap``, ``var`` and ``prof`` are the STICS
+    templates this run generated; everything constant across the run is
+    in ``options``, a :class:`~modfilegen.run_options.RunOptions` built
+    once in ``main()``.
+    """
     import psutil
     import gc
     proc = psutil.Process(os.getpid())
     mem_before = proc.memory_info().rss / 1024**2  # MB
     mem_peak = mem_before
-    chunk, mi, md, tpv6,tppar, directoryPath,pltfolder, rap, var, prof, dt, tempDir, idx, dailyoutput, *options = args
-    # Resolved in main(): GlobalVariables does not cross into a loky
-    # worker, so a worker that looked these up would always get the
-    # defaults.
-    albedo_strategy = options[1] if len(options) > 1 else "measured"
+    mi = options.master_input
+    md = options.models_dictionary
+    directoryPath = options.directory_path
+    pltfolder = options.cultivars
+    tempDir = options.temp_dir
+    dt = options.delete_intermediate
+    dailyoutput = options.daily_output
+    albedo_strategy = options.albedo_strategy
     # Resolved in main(): GlobalVariables does not cross into a loky worker,
     # so a worker that looked it up itself would always get the default.
-    stics_executable = options[0] if options else None
+    stics_executable = options.executable
     dataframes = []
     daily_dataframes = []
     profile_dataframes = []
@@ -1321,9 +1332,15 @@ def chunk_data(data, parts, chunk_size):    # values, num_sublists
     sublists = [data[i * k + min(i, m):(i + 1) * k + min(i + 1, m)] for i in range(parts * chunk_size)]
     return sublists
 
-def process_chunk_safe(idx, args):
+def process_chunk_safe(idx, chunk, tpv6, tppar, rap, var, prof, options):
+    """``process_chunk`` with its traceback brought back to the parent.
+
+    The arguments are spelled out rather than splatted from a tuple: a
+    splat makes a forgotten argument a default three layers down instead
+    of a TypeError here.
+    """
     try:
-        chunk_df = process_chunk(*args)
+        chunk_df = process_chunk(chunk, idx, tpv6, tppar, rap, var, prof, options)
         return idx, chunk_df, None
     except Exception:
         return idx, None, traceback.format_exc()
@@ -1452,8 +1469,8 @@ def main():
     del data  # Free original data list after chunking
     # Create a Pool of worker processes
     stics_executable = sticsrunner.resolve_executable()
-    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
-    args_list = [(chunk,mi, md, tpv6,tppar,directoryPath,pltfolder, rap, var, prof, dt, tempDir, idx, dailyoutput, stics_executable, albedo_strategy) for idx, chunk in enumerate(chunks)]
+    options = RunOptions.from_globals(executable=stics_executable)
+    args_list = list(chunks)
     del chunks  # Free chunks list after creating args_list
     gc.collect()
 
@@ -1488,8 +1505,9 @@ def main():
                 return_as="generator_unordered",
                 batch_size="auto"
             )(
-                delayed(process_chunk_safe)(i, args)
-                for i, args in enumerate(args_list)
+                delayed(process_chunk_safe)(
+                    i, chunk, tpv6, tppar, rap, var, prof, options)
+                for i, chunk in enumerate(args_list)
             )        
 
         for idx, chunk_paths, error in results:
