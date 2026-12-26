@@ -221,6 +221,16 @@ end-of-cycle variable and three daily ones, or the opposite. The default,
 ``legacy``, is the list the converters used to hold in hard-coded form, so
 a run that asks for nothing behaves as before.
 
+``--selected-time-outputs`` adds columns to ``SummaryOutput`` holding a
+variable's value at a catalogued phenological stage or a number of days
+after sowing, rather than only at the end of the cycle. It takes a YAML
+file, or a ``selected_time_outputs`` mapping in ``--config``, naming
+``variables`` and at least one of ``stages`` and ``days-after-sowing``.
+The values are read from the daily output, so the option enables daily
+output on its own. A value that is missing, ambiguous or overflowed is
+stored as SQL ``NULL`` and counted in a line on the console: no nearby
+day, other plant or other season is ever substituted for it.
+
 .. note::
 
    These were reachable only from Python until they were options, by

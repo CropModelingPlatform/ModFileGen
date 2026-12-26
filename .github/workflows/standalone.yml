@@ -91,6 +91,18 @@ jobs:
         # The pipe is deliberately not a real one, so the worker fails --
         # that is expected and not what is being checked. What is checked
         # is that it got as far as being a worker at all.
+        #
+        # Necessary and NOT sufficient, which cost a release. This sends
+        # loky's *posix* form on all three runners, and Windows never uses
+        # it: there loky emits `--multiprocessing-fork <handle>`, a bare
+        # handle where the stdlib writes `name=value`. So this step stayed
+        # green on windows-latest while every parallel run on Windows died
+        # inside PyInstaller's own `freeze_support` with `not enough values
+        # to unpack`. A probe that imitates the arguments can only test the
+        # form it imitates. The step above -- `selftest` -- is what tests
+        # the real one: it starts an actual two-worker loky pool and fails
+        # the build if the work did not leave the parent process, in
+        # whatever form the platform happens to use.
         run: |
           set +e
           said=$(./dist/agriscale/agriscale \

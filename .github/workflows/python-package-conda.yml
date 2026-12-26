@@ -40,7 +40,13 @@ jobs:
     - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip setuptools wheel build
-        pip install "numpy<2.0"  # Pin numpy to avoid 2.0 breaking changes
+        # No numpy pin. There was one here -- `pip install "numpy<2.0"`,
+        # commented "avoid 2.0 breaking changes" -- and it never held: the
+        # install below resolves freely, pandas 3 requires numpy>=2.0.2, so
+        # numpy was upgraded again every run. The comment described a
+        # protection that did not exist. pandas 3 and numpy 2 are both
+        # supported, and the suite is green on them, so pinning here would
+        # only hide the majors that users actually get.
         pip install -e ".[dev]"
 
     - name: Lint with flake8

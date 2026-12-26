@@ -78,14 +78,24 @@ def test_a_catalogue_that_does_not_exist_is_refused_by_name(arguments):
 
 
 def test_the_dssat_worker_takes_the_strategy_rather_than_looking_it_up():
-    """The tuple is the mechanism. A worker that looked albedoStrategy up
-    would read the module default, whatever the caller asked for."""
+    """A worker that looked albedoStrategy up would read the module
+    default, whatever the caller asked for.
+
+    This used to assert the string ``albedo_strategy = options[1]``. That
+    pinned one line and not the mechanism: it passed while the STICS v11
+    routed path handed its worker a short tuple and silently took the
+    default. What is asserted now is that the option arrives as a named
+    field of one object, which has no index to drift.
+    """
     import inspect
     from modfilegen.Converter.DssatConverter import dssatconverter
 
     source = inspect.getsource(dssatconverter.process_chunk)
-    assert "albedo_strategy = options[1]" in source
+    assert "options" in inspect.signature(dssatconverter.process_chunk).parameters
+    assert "options.albedo_strategy" in source
     assert "albedo_strategy=albedo_strategy" in source
+    # No positional tail left to read by index.
+    assert "*args" not in source and "options[" not in source
     # And nothing in the worker falls back to the global: the only
     # mention of it is the comment saying why.
     code = "\n".join(

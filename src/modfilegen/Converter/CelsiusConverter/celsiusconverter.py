@@ -23,6 +23,7 @@ from modfilegen.weather_coverage import keep_simulations_with_weather
 from modfilegen.coordinate_resolver import CoordinateResolver
 from modfilegen.converter import Converter
 from modfilegen.output_configuration import OutputConfiguration
+from modfilegen.run_options import RunOptions
 from .summary_output import append_canonical_summary_csv
 import uuid
 import sys
@@ -34,10 +35,19 @@ from joblib import Parallel, delayed
 def create_idJourClim(df):
     return df['IdDClim'].astype(str) + '.' + df['annee'].astype(str) + '.' + df['jda'].astype(str)
 
-def process_chunk(*args):
-    
-    chunk, masterInput, DB_MD, DB_Celsius, directoryPath, dt, ori_mi = args
-    
+def process_chunk(chunk, DB_Celsius, ori_mi, options):
+    """Run one chunk of Celsius simulations.
+
+    ``options`` is a :class:`~modfilegen.run_options.RunOptions`, resolved
+    in the parent process. The Celsius database and the original
+    MasterInput are arguments of their own because they belong to this
+    model alone.
+    """
+    masterInput = options.master_input
+    DB_MD = options.models_dictionary
+    directoryPath = options.directory_path
+    dt = options.delete_intermediate
+
     try:
 
         quoted = ", ".join(f"'{row['idsim']}'" for row in chunk)
@@ -191,6 +201,7 @@ def main():
         GlobalVariables.get("profileVariablesConfig"),
     )
     output_selection = GlobalVariables.get("outputSelection", "legacy")
+
     os.makedirs(directoryPath, exist_ok=True)
     result_path = os.path.join(directoryPath, f"{uuid.uuid4()}_celsius.csv")
     while os.path.exists(result_path):
@@ -216,7 +227,10 @@ def main():
     chunks = chunk_data(data, split, chunk_size=nthreads)
     del data  # Free original data list after chunking
     
-    args_list = [(chunk, mi, md, celsius, directoryPath, dt, ori_mi) for chunk in chunks]
+    # Gathered once, in the parent: GlobalVariables does not cross into a
+    # loky worker.
+    options = RunOptions.from_globals()
+    args_list = list(chunks)
     del chunks  # Free chunks list after creating args_list
     
     # Use joblib Parallel with loky backend, write results directly to database
@@ -250,7 +264,8 @@ def main():
 
         # Stream results as they complete — workers stay busy the whole time
         results = Parallel(n_jobs=nthreads, backend="loky", return_as="generator_unordered")(
-            delayed(process_chunk)(*args) for args in args_list
+            delayed(process_chunk)(chunk, celsius, ori_mi, options)
+            for chunk in args_list
         )
 
         for chunk_idx, chunk_df in enumerate(results):

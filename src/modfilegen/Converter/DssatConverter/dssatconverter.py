@@ -19,11 +19,13 @@ from modfilegen.weather_coverage import (
 )
 from modfilegen.coordinate_resolver import CoordinateResolver
 from modfilegen.parameter_resolver import ParameterResolver
+from modfilegen.run_options import RunOptions
 from modfilegen.soil_repository import SoilDataRepository
 from modfilegen import text_files
 from modfilegen.converter import Converter
 from modfilegen.output_configuration import OutputConfiguration
 from .summary_output import transform_summary_dataframe
+from modfilegen.selected_time_outputs import enrich_summary
 from . import dssatcultivarconverter, dssatsoilconverter, dssatxconverter
 # The same weather converter as the successive path, which has used v2
 # since the beginning. Standard mode was still on v1, so the two paths
@@ -58,6 +60,7 @@ DSSAT_DAILY_FILES = {
     "PlantGro": "PlantGro.OUT",
     "PlantN": "PlantN.OUT",
     "SoilOrg": "SoilOrg.OUT",
+    "SoilNi": "SoilNi.OUT",
     "SoilWat": "SoilWat.OUT",
     "Weather": "Weather.OUT",
 }
@@ -218,17 +221,31 @@ def write_file(directory, filename, content):
     except Exception as e:
         print(f"Error writing file {filename}: {e}")    
         
-def process_chunk(*args):
+def process_chunk(chunk, idx, dssat_version, options):
+    """Run one chunk of simulations.
+
+    ``options`` is a :class:`~modfilegen.run_options.RunOptions`, built
+    once in ``main()``. It replaced a tail of positional arguments read
+    back by index, where a caller that stopped short left the option at a
+    default instead of failing -- see that module for what that cost.
+    """
     import psutil
     import gc
     proc = psutil.Process(os.getpid())
     mem_before = proc.memory_info().rss / 1024**2  # MB
-    chunk, mi, md, directoryPath,pltfolder, dt, thirdyear, tempDir, idx, dailyoutput, dssat_version, *options = args
+    mi = options.master_input
+    md = options.models_dictionary
+    directoryPath = options.directory_path
+    pltfolder = options.cultivars
+    tempDir = options.temp_dir
+    dt = options.delete_intermediate
+    thirdyear = options.third_year
+    dailyoutput = options.daily_output
+    albedo_strategy = options.albedo_strategy
     # Resolved in main(): GlobalVariables does not cross into a loky
     # worker, so a worker that looked it up itself would always get the
     # default.
-    dssat_executable = options[0] if options else None
-    albedo_strategy = options[1] if len(options) > 1 else "measured"
+    dssat_executable = options.executable
     tmp_csv = os.path.join(directoryPath, f"chunk_{idx}.csv")
     tmp_daily_csv = os.path.join(directoryPath, f"chunk_{idx}_dssat_daily.csv")
     for stale_file in (tmp_csv, tmp_daily_csv):
@@ -521,9 +538,15 @@ def chunk_data(data, parts, chunk_size):
     sublists = [data[i * k + min(i, m):(i + 1) * k + min(i + 1, m)] for i in range(chunk_size * parts)]
     return sublists
 
-def process_chunk_safe(idx, args):
+def process_chunk_safe(idx, chunk, dssat_version, options):
+    """``process_chunk`` with its traceback brought back to the parent.
+
+    The arguments are spelled out rather than splatted from a tuple: a
+    splat makes a forgotten argument a default three layers down instead
+    of a TypeError here.
+    """
     try:
-        chunk_df = process_chunk(*args)
+        chunk_df = process_chunk(chunk, idx, dssat_version, options)
         return idx, chunk_df, None
     except Exception:
         return idx, None, traceback.format_exc()
@@ -571,8 +594,8 @@ def main():
     # executable does: GlobalVariables does not cross into a loky
     # worker, so a worker that looked it up would always read
     # "measured" and SALB would change with --threads.
-    albedo_strategy = GlobalVariables.get("albedoStrategy", "measured")
-    args_list = [(chunk, mi, md, directoryPath, pltfolder, dt, thirdyear, tempDir, idx, dailyoutput,dssat_version, dssat_executable, albedo_strategy) for idx, chunk in enumerate(chunks)]
+    options = RunOptions.from_globals(executable=dssat_executable)
+    args_list = list(chunks)
     del chunks  # Free chunks list after creating args_list
     
     try:
@@ -590,8 +613,8 @@ def main():
                 return_as="generator_unordered",
                 batch_size="auto"
             )(
-                delayed(process_chunk_safe)(i, args)
-                for i, args in enumerate(args_list)
+                delayed(process_chunk_safe)(i, chunk, dssat_version, options)
+                for i, chunk in enumerate(args_list)
             )
 
         for idx, chunk_paths, error in results:
@@ -692,22 +715,20 @@ def main():
         df_result = transform_summary_dataframe(
             raw_summary, output_configuration, output_selection
         )
+        selected_request = GlobalVariables.get('selectedTimeOutputs')
+        if selected_request:
+            with sqlite3.connect(mi) as daily_connection:
+                exists = daily_connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name=?", (DSSAT_DAILY_OUTPUT_TABLE,)).fetchone()
+                daily = pd.read_sql_query(f'SELECT * FROM {DSSAT_DAILY_OUTPUT_TABLE}', daily_connection) if exists else pd.DataFrame()
+            df_result = enrich_summary(raw_summary, df_result, daily, output_configuration,
+                                       selected_request, 'dssat')
         df_result.to_csv(result_path, index=False)
 
         if dt == 0:
             with sqlite3.connect(mi) as connection:
-                added_columns = output_configuration.ensure_summary_output_schema(
-                    connection, output_selection
-                )
-                connection.execute(
-                    "DELETE FROM SummaryOutput WHERE lower(Model) = 'dssat'"
-                )
-                df_result.to_sql(
-                    output_configuration.summary_table,
-                    connection,
-                    if_exists="append",
-                    index=False,
-                )
+                added_columns = output_configuration.replace_model_summary_rows(
+                    connection, df_result, 'Dssat', output_selection)
             if added_columns:
                 print(
                     "SummaryOutput columns added: " + ", ".join(added_columns),

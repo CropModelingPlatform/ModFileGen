@@ -390,12 +390,17 @@ def test_legacy_sowing_year_offset_column_is_still_accepted(masterinput_copy):
 
 
 def test_soil_file_is_built_once_per_soil_point_and_site(
-    masterinput_db, modelsdictionary_db, tmp_path
+    masterinput_db, modelsdictionary_db, tmp_path, run_options
 ):
     from modfilegen.coordinate_resolver import CoordinateResolver
 
     context = converter.create_context(
-        str(masterinput_db), str(modelsdictionary_db), str(tmp_path), None, 1, 0
+        run_options(
+            master_input=str(masterinput_db),
+            models_dictionary=str(modelsdictionary_db),
+            directory_path=str(tmp_path),
+            delete_intermediate=1,
+        )
     )
     try:
         with sqlite3.connect(masterinput_db) as connection:

@@ -34,8 +34,17 @@ classifiers = [
     "Operating System :: OS Independent",
 ]
 dependencies = [
-    "numpy>=1.26",
-    "pandas>=1.5",
+    # Floors are the oldest combination actually tested, not the oldest that
+    # once worked. The previous "pandas>=1.5" with "numpy>=1.26" claimed a
+    # range nothing exercised: pandas 1.5.3 has no wheel for Python 3.12 and
+    # its sdist does not build, so the declared minimum was unreachable on a
+    # supported interpreter. pandas 2.2.2 is the first release to drop the
+    # "numpy<2" cap (2.2.1 and earlier pin it), so pandas>=2.0 together with
+    # numpy>=2 would have described an uninstallable pair. The full suite is
+    # green at both ends: pandas 2.2.2 / numpy 2.0.2 and pandas 3.1.2 /
+    # numpy 2.5.5.
+    "numpy>=2.0.2",
+    "pandas>=2.2.2",
     "joblib>=1.0",
     "PyYAML>=6.0",
     # Imported at module level by the STICS v9 and DSSAT converters, which

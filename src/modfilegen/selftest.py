@@ -219,7 +219,63 @@ def platform_checks(directory):
         ("paths split into components", _check_paths()),
         ("APSIM dates are month names", _check_apsim_dates()),
         ("DSSAT dates survive a year boundary", _check_dssat_dates()),
+        ("work runs in a real parallel worker", _check_parallel_workers()),
     ]
+
+
+def _worker_probe(number):
+    """Squared, and the process that squared it.
+
+    At module level because a worker receives it by name: a closure or a
+    local would not pickle, and in a frozen build the worker is a second
+    copy of the program that has to import this module to find it.
+    """
+    import os
+
+    return number * number, os.getpid()
+
+
+def _check_parallel_workers():
+    """A real loky pool, because nothing short of one catches this.
+
+    This is the check the standalone build needed and did not have. A
+    frozen build has no interpreter to hand a worker, so loky re-executes
+    the program with an interpreter's arguments, and the forms differ by
+    platform: ``-m`` on Linux and macOS, ``--multiprocessing-fork`` on
+    Windows. The CI probe that guarded this sent the Linux form on all
+    three runners, so the Windows job passed while every parallel run on
+    Windows died in `freeze_support` with ``not enough values to unpack``.
+
+    A probe cannot be trusted to imitate the right argument form, then.
+    Starting an actual pool asks the question that matters -- did the work
+    leave this process -- in whatever form the platform uses.
+
+    Four tiny tasks on two workers: enough for the pool to be real,
+    little enough to keep ``selftest`` quick.
+    """
+    import os
+
+    try:
+        from joblib import Parallel, delayed
+    except ImportError:
+        return "joblib is missing, so no parallel run is possible"
+    try:
+        results = Parallel(n_jobs=2, backend="loky")(
+            delayed(_worker_probe)(number) for number in range(4)
+        )
+    except Exception as problem:
+        return (
+            f"a two-worker run failed: {type(problem).__name__}: {problem}"
+        )
+    squares = [value for value, _ in results]
+    if squares != [0, 1, 4, 9]:
+        return f"a worker returned {squares} instead of [0, 1, 4, 9]"
+    # Not "two distinct process ids": loky reuses a worker, so four tasks
+    # may legitimately run in one. What has to be true is that none of them
+    # ran here.
+    if any(pid == os.getpid() for _, pid in results):
+        return "the work ran in this process, so no worker was started"
+    return None
 
 
 def _check_text_files(directory):

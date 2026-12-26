@@ -152,3 +152,116 @@ def test_the_cli_asks_before_it_parses():
     body = inspect.getsource(cli.main)
     assert body.index("freeze_support") < body.index("build_parser()")
     assert body.index("serve_if_worker") < body.index("build_parser()")
+
+
+# ---------------------------------------------------------------------------
+# The Windows half, found the same way: a bundle that ran with `--threads 1`
+# and died with `--threads 4`, this time inside PyInstaller's own
+# `freeze_support`::
+#
+#     File "pyi_rth_multiprocessing.py", line 76, in _freeze_support
+#     ValueError: not enough values to unpack (expected 2, got 1)
+#
+# loky's frozen branch emits `[exe, "--multiprocessing-fork", pipe_handle]`,
+# where the stdlib writes `pipe_handle=7 parent_pid=1234` and parses it back
+# with `arg.split("=")`. Linux never took that branch, so the Linux build
+# proved nothing about the Windows one.
+# ---------------------------------------------------------------------------
+
+UNSERVABLE_FORK = ["agriscale", "--multiprocessing-fork", "7"]
+STDLIB_FORK = [
+    "agriscale", "--multiprocessing-fork", "pipe_handle=7", "parent_pid=1234",
+]
+
+
+def test_the_replacement_command_line_keeps_the_parent_process_id():
+    """The half loky's frozen branch drops: without it the child duplicates
+    the pipe handle from its own handle table, not the parent's."""
+    argv = frozen.windows_worker_command_line(7, 1234, executable="agriscale")
+
+    assert argv[0] == "agriscale"
+    assert "parent_pid=1234" in argv[2] and "pipe_handle=7" in argv[2]
+
+
+def test_the_replacement_command_line_is_one_this_module_already_serves():
+    """The point of the replacement: one worker path on every platform."""
+    argv = frozen.windows_worker_command_line(7, 1234, executable="agriscale")
+    flag, payload, rest = frozen.worker_request(argv)
+
+    assert flag == "-c"
+    assert frozen.WIN32_POPEN in payload
+    # loky's own `main` asserts is_forking(sys.argv), which reads argv[1]
+    # once serve_if_worker has handed the payload its arguments.
+    assert rest == [frozen.FORK_FLAG]
+
+
+def test_the_frozen_branch_is_recognised_as_unservable():
+    assert frozen.unservable_fork(UNSERVABLE_FORK) is True
+
+
+@pytest.mark.parametrize("argv", [
+    STDLIB_FORK,                      # name=value pairs: freeze_support reads these
+    ["agriscale"],
+    ["agriscale", "run", "--threads", "4"],
+    POSIX_WORKER,
+    frozen.windows_worker_command_line(7, 1234, executable="agriscale"),
+])
+def test_what_is_not_the_frozen_branch_is_left_to_freeze_support(argv):
+    assert frozen.unservable_fork(argv) is False
+
+
+def test_the_unservable_form_is_named_rather_than_crashing(monkeypatch):
+    """If it is ever reached again, the message says why."""
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+
+    with pytest.raises(SystemExit) as stopped:
+        frozen.serve_if_worker(UNSERVABLE_FORK)
+
+    assert "parent process id" in str(stopped.value)
+    assert "--threads 1" in str(stopped.value)
+
+
+def test_nothing_is_patched_outside_a_frozen_windows_build(monkeypatch):
+    """Every other platform, and every normal install, keeps loky as it
+    ships -- including this test suite, which runs on Linux."""
+    monkeypatch.delattr(sys, "frozen", raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert frozen.install_worker_command_line() is None
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert frozen.install_worker_command_line() is None
+
+
+def test_a_frozen_windows_build_replaces_lokys_branch(monkeypatch):
+    """Exercised against a stand-in: the real module imports ``msvcrt``.
+
+    What is asserted is the contract Popen relies on -- the module global
+    is replaced, and the replacement accepts loky's keyword call.
+    """
+    import types
+
+    stub = types.ModuleType(frozen.WIN32_POPEN)
+    stub.get_command_line = lambda pipe_handle, parent_pid, **kwds: ["original"]
+    monkeypatch.setitem(sys.modules, frozen.WIN32_POPEN, stub)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "executable", "agriscale")
+
+    frozen.install_worker_command_line()
+    argv = stub.get_command_line(pipe_handle=7, parent_pid=1234)
+
+    assert argv != ["original"]
+    assert frozen.worker_request(argv)[0] == "-c"
+
+
+def test_the_worker_is_served_before_freeze_support_is_offered_the_arguments():
+    """Handing loky's arguments to `freeze_support` is the failure, so the
+    order of those two calls is the fix, not an incidental detail."""
+    import inspect
+
+    from modfilegen import cli
+
+    body = inspect.getsource(cli.main)
+    assert body.index("frozen.serve_if_worker()") < body.index(
+        "multiprocessing.freeze_support()")
